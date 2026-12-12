@@ -6,7 +6,7 @@ import unittest
 from esc_exec.contracts import validate_contract
 from esc_exec.model import ManifestState
 from esc_exec.opencode_adapter import OpenCodeAdapter, OpenCodeError, tools_for_policy
-from esc_exec.registry import add_route
+from esc_exec.registry import add_route, set_access_level
 from esc_exec.indexing import generate_indexes
 from esc_exec.manifests import (
     component_manifest_path, component_manifest_relative_path, repository_manifest_path,
@@ -14,6 +14,12 @@ from esc_exec.manifests import (
 from esc_exec.roadmap import save_project_roadmap
 from esc_exec.yaml_io import write_yaml
 
+
+
+def _register_trusted(registry, repository_id, repository):
+    """These tests are about the adapter, not the sandbox: run at `trusted` (esc_exec.sandbox has its own tests)."""
+    add_route(registry, "repositories", repository_id, repository)
+    set_access_level(registry, repository_id, "trusted")
 
 class FakeOpenCodeClient:
     base_url = "http://fake"
@@ -64,7 +70,7 @@ class OpenCodeAdapterTests(unittest.TestCase):
             root = Path(temp)
             registry = root / "registry.yaml"
             repository = self._repository(root)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             client = FakeOpenCodeClient()
             run_dir = OpenCodeAdapter(client, registry).execute(
                 examples / "task.yaml", examples / "workspace.yaml",
@@ -93,7 +99,7 @@ class OpenCodeAdapterTests(unittest.TestCase):
             root = Path(temp)
             registry = root / "registry.yaml"
             repository = self._repository(root)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             save_project_roadmap(repository, "ampm-backend", "A lesson-publishing app.", "Core flow built.", "Adding review next.")
             client = FakeOpenCodeClient()
             OpenCodeAdapter(client, registry).execute(
@@ -119,7 +125,7 @@ class OpenCodeAdapterTests(unittest.TestCase):
                 "architecture": {"profile_ids": ["ORCH-BE-FEAT"]},
             })
             generate_indexes(repository)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             framework_root = root / "architecture-framework"
             framework_root.mkdir()
             (framework_root / "index.json").write_text(json.dumps({
@@ -141,7 +147,7 @@ class OpenCodeAdapterTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             registry = root / "registry.yaml"
-            add_route(registry, "repositories", "ampm-backend", self._repository(root))
+            _register_trusted(registry, "ampm-backend", self._repository(root))
             result = OpenCodeAdapter(FakeOpenCodeClient(), registry).fork("ampm-backend", "ses-parent")
             self.assertEqual("ses-forked", result)
 
@@ -151,7 +157,7 @@ class OpenCodeAdapterTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             registry = root / "registry.yaml"
-            add_route(registry, "repositories", "ampm-backend", self._repository(root))
+            _register_trusted(registry, "ampm-backend", self._repository(root))
             with self.assertRaises(OpenCodeError):
                 OpenCodeAdapter(FakeErrorClient(), registry).execute(
                     examples / "task.yaml", examples / "workspace.yaml",
@@ -214,7 +220,7 @@ class OpenCodeAdapterTests(unittest.TestCase):
             root = Path(temp)
             registry = root / "registry.yaml"
             repository = self._repository(root)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             policy_path = root / "edit-policy.yaml"
             write_yaml(policy_path, {
                 "schema_version": 1,
@@ -244,7 +250,7 @@ class OpenCodeAdapterTests(unittest.TestCase):
             root = Path(temp)
             registry = root / "registry.yaml"
             repository = self._repository(root)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             run_dir = OpenCodeAdapter(FakeOpenCodeClient(), registry).execute(
                 examples / "task.yaml", examples / "workspace.yaml", examples / "adapter.yaml", examples / "policy.yaml",
             )
@@ -276,7 +282,7 @@ class OpenCodeAdapterTests(unittest.TestCase):
                 "---\nschema_version: 1\npolicy:\n  extension:\n    id: ampm-backend-framework\n    precedence: overrides core for backend rules\n---\n\n# Workflows\n",
                 encoding="utf-8",
             )
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             run_dir = OpenCodeAdapter(FakeOpenCodeClient(), registry).execute(
                 examples / "task.yaml", examples / "workspace.yaml", examples / "adapter.yaml", examples / "policy.yaml",
             )

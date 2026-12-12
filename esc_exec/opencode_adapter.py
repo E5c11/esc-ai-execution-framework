@@ -14,7 +14,8 @@ from esc_exec.contracts import validate_contract
 from esc_exec.instructions import build_instruction_bundle
 from esc_exec.json_io import write_json
 from esc_exec.model import ManifestState
-from esc_exec.registry import resolve_route
+from esc_exec.registry import configured_access_level, resolve_route
+from esc_exec.sandbox import require_trusted, resolve_access_level
 from esc_exec.architecture_lookup import architecture_prompt_lines
 from esc_exec.roadmap import roadmap_prompt_line
 from esc_exec.procedure_prompt import procedure_prompt_lines
@@ -109,6 +110,11 @@ class OpenCodeAdapter:
         if workspace["repository"] != task["repository"]: raise ValueError("Workspace repository must match task repository")
         started = time.monotonic()
         repository = resolve_route(self.registry_path, "repositories", task["repository"])
+        # Fail closed: this adapter cannot run its agent inside escape-ai's sandbox yet (esc_exec.sandbox).
+        require_trusted(
+            resolve_access_level(configured_access_level(self.registry_path, task["repository"]), task.get("work_type")),
+            "opencode",
+        )
         self.client.health(repository)
         run_id, created_at = f"run-{uuid.uuid4().hex}", _now()
         run_dir = repository / ".esc-ai" / "runs" / run_id

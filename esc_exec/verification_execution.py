@@ -10,6 +10,7 @@ from typing import Any
 
 from esc_exec.json_io import write_json
 from esc_exec.reporting import summarize_coverage_report, summarize_junit_reports
+from esc_exec.sandbox import Sandbox
 from esc_exec.yaml_io import load_yaml
 
 
@@ -153,8 +154,12 @@ def execute_verification_plan(
     run_dir: Path,
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
     relative_to: Path | None = None,
+    sandbox: Sandbox | None = None,
 ) -> dict[str, Any]:
     """Run a verification plan's gate commands directly, independent of any AI adapter.
+
+    With a `sandbox`, every check runs inside it (a gate executes the repository's own scripts, which the agent may
+    have edited) except escape-ai's own `esc-exec` checks, which run the engine's interpreter on files it only reads.
 
     Mirrors ``build_verification_plan``'s gate/check shape but produces a
     ``verification-result`` contract instead: real exit codes and durations captured
@@ -197,7 +202,12 @@ def execute_verification_plan(
             stdout_file, stderr_file, stdout_relative, stderr_relative = _log_paths(
                 run_dir, relative_to, gate_id, check["id"]
             )
+            is_engine_check = bool(check["command"]) and check["command"][0] == "esc-exec"
             command = engine_command(list(check["command"]))
+            # A gate runs scripts the agent may have edited (`npm test`, `./gradlew check`): same sandbox as the agent.
+            env = None
+            if sandbox is not None and not is_engine_check:
+                command, env = sandbox.wrap(command, workspace_root)
             started = time.monotonic()
             try:
                 completed = subprocess.run(
@@ -206,6 +216,7 @@ def execute_verification_plan(
                     capture_output=True,
                     text=True,
                     timeout=timeout_seconds,
+                    env=env,
                 )
                 duration_ms = round((time.monotonic() - started) * 1000)
                 stdout_text, stderr_text = completed.stdout, completed.stderr

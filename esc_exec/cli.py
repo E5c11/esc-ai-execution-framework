@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import time
 from pathlib import Path
 
 from esc_exec.adapters import detect_build_system
@@ -23,6 +24,8 @@ from esc_exec.lint_config import TEMPLATES as LINT_TEMPLATES, lint_coverage_tabl
 from esc_exec.checkpoints import create_checkpoint, inspect_checkpoint, update_checkpoint
 from esc_exec.dependencies import analyze_impact, generate_dependency_graph, validate_dependency_graph
 from esc_exec.measurement import compare_efficiency
+from esc_exec.registry import ecosystem_members, sandbox_settings
+from esc_exec.sandbox import SandboxError, home_group, prune_groups, sandbox_root, sandbox_usage
 
 
 def _registry_path(raw: str | None) -> Path:
@@ -56,6 +59,18 @@ def build_parser() -> argparse.ArgumentParser:
     route_ecosystem_add = route_ecosystem_commands.add_parser("add")
     route_ecosystem_add.add_argument("name")
     route_ecosystem_add.add_argument("repositories", nargs="+")
+
+    sandbox = subcommands.add_parser("sandbox", help="Inspect and reclaim the disk used by sandbox homes")
+    sandbox_commands = sandbox.add_subparsers(dest="sandbox_command", required=True)
+    sandbox_commands.add_parser("usage", help="Size, last use and repositories of every sandbox home")
+    sandbox_prune = sandbox_commands.add_parser(
+        "prune", help="Delete sandbox homes (their caches download again on next use); prune when no run is active",
+    )
+    sandbox_prune.add_argument("groups", nargs="*", help="Sandbox home groups to delete (see `sandbox usage`)")
+    sandbox_prune.add_argument(
+        "--orphaned", action="store_true", help="Also every home no registered repository maps to any more",
+    )
+    sandbox_prune.add_argument("--yes", action="store_true", help="Delete; without it, only show what would go")
 
     system = subcommands.add_parser("system", help="Manage the machine-local system catalog itself")
     system_commands = system.add_subparsers(dest="system_command", required=True)
@@ -224,6 +239,64 @@ def _resolve_repository(value: str, registry: Path) -> Path:
     return resolve_route(registry, "repositories", value)
 
 
+def _human_size(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
+
+
+def _sandbox_command(args, registry: Path) -> int:
+    settings = sandbox_settings(registry)
+    root = sandbox_root(settings, Path.home())
+    ecosystems = ecosystem_members(registry)
+    expected: dict[str, list[str]] = {}
+    for repository_id in read_registry(registry).get("repositories", {}) or {}:
+        try:
+            expected.setdefault(home_group(repository_id, settings, ecosystems), []).append(repository_id)
+        except SandboxError:
+            continue
+    usage = sandbox_usage(root, expected)
+    if args.sandbox_command == "usage":
+        print(f"Sandbox homes: {root}")
+        if not usage:
+            print("  (none yet)")
+        for entry in usage:
+            last = time.strftime("%Y-%m-%d %H:%M", time.localtime(entry["last_used"])) if entry["last_used"] else "unknown"
+            state = ", ".join(entry["registered"]) if entry["registered"] else "ORPHANED (no registered repository)"
+            print(f"  {entry['group']:<28} {_human_size(entry['bytes']):>9}  last used {last}  {state}")
+        print(f"  {'total':<28} {_human_size(sum(entry['bytes'] for entry in usage)):>9}")
+        print("Shared read-only from your home (not counted): Gradle caches and distributions, Kotlin/Native compilers")
+        return 0
+    targets = list(dict.fromkeys([
+        *args.groups, *(entry["group"] for entry in usage if args.orphaned and not entry["registered"]),
+    ]))
+    if not targets:
+        print("NO ACTION  name sandbox home groups to delete, or pass --orphaned")
+        return 0
+    known = {entry["group"]: entry for entry in usage}
+    unknown = [group for group in targets if group not in known]
+    if unknown:
+        print(f"INVALID    no sandbox home: {', '.join(unknown)} (see `esc-exec sandbox usage`)")
+        return 1
+    if not args.yes:
+        for group in targets:
+            print(f"WOULD DELETE {group} ({_human_size(known[group]['bytes'])}) {known[group]['path']}")
+        print("Re-run with --yes to delete.")
+        return 0
+    try:
+        removed = prune_groups(root, targets)
+    except SandboxError as exc:
+        print(f"INVALID    {exc}")
+        return 1
+    for entry in removed:
+        print(f"DELETED    {entry['group']} ({_human_size(entry['bytes'])})")
+    print(f"Freed {_human_size(sum(entry['bytes'] for entry in removed))}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     registry = _registry_path(args.registry)
@@ -273,6 +346,8 @@ def main(argv: list[str] | None = None) -> int:
         if result["missing_documents"]:
             print(f"  missing documents: {result['missing_documents']}")
         return 0
+    if args.command == "sandbox":
+        return _sandbox_command(args, registry)
     if args.command == "route":
         category = {
             "repository": "repositories",
