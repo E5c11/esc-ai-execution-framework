@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import time
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from esc_exec.dependencies import analyze_impact, generate_dependency_graph, val
 from esc_exec.measurement import compare_efficiency
 from esc_exec.registry import ecosystem_members, sandbox_settings
 from esc_exec.sandbox import SandboxError, home_group, prune_groups, sandbox_root, sandbox_usage
+from esc_exec.trust import UntrustedRepositoryError, approve, approved_record, revoke, trust_status
 
 
 def _registry_path(raw: str | None) -> Path:
@@ -59,6 +61,15 @@ def build_parser() -> argparse.ArgumentParser:
     route_ecosystem_add = route_ecosystem_commands.add_parser("add")
     route_ecosystem_add.add_argument("name")
     route_ecosystem_add.add_argument("repositories", nargs="+")
+
+    trust = subcommands.add_parser(
+        "trust", help="Review and approve the exact commands a repository makes escape-ai run",
+        description="With a repository: show its commands (or what changed since you approved them) and ask you "
+                    "to approve. Approving needs an interactive terminal. Without one: the trust state of every "
+                    "registered repository.",
+    )
+    trust.add_argument("repository", nargs="?", help="Registered repository id")
+    trust.add_argument("--revoke", action="store_true", help="Withdraw the approval: its commands stop running")
 
     sandbox = subcommands.add_parser("sandbox", help="Inspect and reclaim the disk used by sandbox homes")
     sandbox_commands = sandbox.add_subparsers(dest="sandbox_command", required=True)
@@ -239,6 +250,60 @@ def _resolve_repository(value: str, registry: Path) -> Path:
     return resolve_route(registry, "repositories", value)
 
 
+def _trust_command(args, registry: Path, ask=input, interactive=None) -> int:
+    interactive = sys.stdin.isatty() if interactive is None else interactive
+    repositories = read_registry(registry).get("repositories", {}) or {}
+    if not args.repository:
+        print(f"Trust: {registry.parent / 'trust'}")
+        for repository_id in sorted(repositories):
+            try:
+                state, lines, _ = trust_status(registry, repository_id, resolve_route(registry, "repositories", repository_id))
+            except (KeyError, FileNotFoundError, OSError, ValueError) as exc:
+                print(f"  {repository_id:<28} ERROR      {exc}")
+                continue
+            record = approved_record(registry, repository_id) or {}
+            detail = {
+                "trusted": f"approved {record.get('approved_at', '?')}",
+                "changed": f"{len(lines)} change(s) since {record.get('approved_at', '?')}",
+                "untrusted": "never approved",
+            }[state]
+            print(f"  {repository_id:<28} {state.upper():<10} {detail}")
+        return 0
+    repository_id = args.repository
+    if args.revoke:
+        print(f"REVOKED    {repository_id}" if revoke(registry, repository_id) else f"NO ACTION  {repository_id} was not approved")
+        return 0
+    try:
+        repository = resolve_route(registry, "repositories", repository_id)
+    except (KeyError, FileNotFoundError) as exc:
+        print(f"INCOMPLETE {exc.args[0]}")
+        return 2
+    state, lines, surface = trust_status(registry, repository_id, repository)
+    if state == "trusted":
+        print(f"TRUSTED    {repository_id}: nothing changed since you approved it")
+        return 0
+    if state == "untrusted":
+        print(f"{repository_id} ({repository}) would make escape-ai run or use:")
+    else:
+        print(f"{repository_id} changed since you approved it (+ added, - removed, ~ changed):")
+    for line in lines:
+        print(f"  {line}" if state == "changed" else line)
+    if not interactive:
+        print("NOT APPROVED: approving needs an interactive terminal (a script or an agent cannot approve)")
+        return 3
+    answer = ask(f"Approve these for {repository_id}? Type the repository id to approve: ").strip()
+    if answer != repository_id:
+        print("NOT APPROVED")
+        return 3
+    try:
+        approve(registry, repository_id, repository, surface)
+    except UntrustedRepositoryError as exc:
+        print(f"NOT APPROVED: {exc}")
+        return 3
+    print(f"APPROVED   {repository_id}")
+    return 0
+
+
 def _human_size(size: int) -> str:
     value = float(size)
     for unit in ("B", "KB", "MB", "GB"):
@@ -348,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "sandbox":
         return _sandbox_command(args, registry)
+    if args.command == "trust":
+        return _trust_command(args, registry)
     if args.command == "route":
         category = {
             "repository": "repositories",

@@ -29,6 +29,7 @@ from esc_exec.model import ManifestState
 from esc_exec.registry import resolve_route
 from esc_exec.roadmap import roadmap_prompt_line
 from esc_exec.sandbox import run_sandbox
+from esc_exec.trust import require_trust
 from esc_exec.procedure_prompt import procedure_prompt_lines
 from esc_exec.execution_settings import task_timeout_seconds
 from esc_exec.task_context import build_task_context
@@ -60,6 +61,13 @@ class ClaudeCodeAdapter:
             raise ValueError("Workspace repository must match task repository")
         started = time.monotonic()
         repository = resolve_route(self.registry_path, "repositories", task["repository"])
+        # Repository trust (esc_exec.trust): the worktree inheritance and setup commands below come from the
+        # repository's own manifest, so they run only if the operator approved them exactly as they are now.
+        command_trust = None
+        if workspace["kind"] == "worktree":
+            declared = load_yaml(repository_manifest_path(repository))
+            if declared.get("worktree_setup") or declared.get("worktree_inherit"):
+                command_trust = require_trust(self.registry_path, task["repository"], repository)
         run_id, created_at = f"run-{uuid.uuid4().hex}", _now()
         run_dir = repository / ".esc-ai" / "runs" / run_id
         run_dir.mkdir(parents=True, exist_ok=False)
@@ -164,7 +172,7 @@ class ClaudeCodeAdapter:
         # orchestrator CLI's call, made before dispatch, from this same field
         # on a task's prior runs).
         consent = {"granted_categories": granted_categories(policy_document), "granted_at": created_at}
-        write_json(run_dir / "run.json", {"schema_version": 1, "run": {"id": run_id, "task_id": task["id"], "status": status, "created_at": created_at, "started_at": created_at, "ended_at": _now()}, "bindings": {"adapter": adapter["id"], "workspace": workspace["id"], "policy": policy["id"], "tool_grant": tool_grant, "instruction_bundle": "instruction-bundle.json", "worktree": worktree_info, "consent": consent, "access_level": sandbox.level, "sandbox": sandbox.describe()}, "events": "events.jsonl", "artifacts": [artifact_name] if artifact_name else [], "adapter_metadata": {"provider": "claude-code", "session_id": claude_session_id, "total_cost_usd": outcome.get("total_cost_usd"), "num_turns": outcome.get("num_turns")}})
+        write_json(run_dir / "run.json", {"schema_version": 1, "run": {"id": run_id, "task_id": task["id"], "status": status, "created_at": created_at, "started_at": created_at, "ended_at": _now()}, "bindings": {"adapter": adapter["id"], "workspace": workspace["id"], "policy": policy["id"], "tool_grant": tool_grant, "instruction_bundle": "instruction-bundle.json", "worktree": worktree_info, "consent": consent, "access_level": sandbox.level, "sandbox": sandbox.describe(), "command_trust": command_trust}, "events": "events.jsonl", "artifacts": [artifact_name] if artifact_name else [], "adapter_metadata": {"provider": "claude-code", "session_id": claude_session_id, "total_cost_usd": outcome.get("total_cost_usd"), "num_turns": outcome.get("num_turns")}})
         write_json(run_dir / "run-metrics.json", run_metrics(
             run_id, task["id"], "claude-code", status, run_dir / "task-context.json", context,
             round((time.monotonic() - started) * 1000), self._tool_events(messages), self._token_response(outcome),

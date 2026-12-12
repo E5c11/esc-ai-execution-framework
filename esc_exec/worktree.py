@@ -97,8 +97,13 @@ def copy_inherited_files(repository: Path, worktree: Path, files: list[str]) -> 
     subset that was actually copied, for the caller to log/record.
     """
     copied = []
+    root = repository.resolve()
     for relative in files:
-        source = repository / relative
+        # The list comes from the repository's own manifest and the copy happens on the host, before the sandbox:
+        # a path (or a symlink) leading outside the repository would hand the agent a file the sandbox hides.
+        source = (repository / relative).resolve()
+        if Path(relative).is_absolute() or (source != root and root not in source.parents):
+            raise WorktreeError(f"worktree_inherit path leads outside the repository, refusing to copy it: {relative}")
         if not source.is_file():
             continue
         destination = worktree / relative

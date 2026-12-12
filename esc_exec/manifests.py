@@ -97,6 +97,14 @@ def _worktree_inherit_errors(data: dict[str, Any]) -> list[str]:
         isinstance(item, str) and item.strip() for item in worktree_inherit
     ):
         return ["worktree_inherit must be a list of non-empty strings"]
+    # Copied on the host, before any sandbox exists: a path outside the repository would hand the agent a file the
+    # sandbox hides (an SSH key, a cloud credential). See esc_exec.worktree.copy_inherited_files.
+    escaping = [
+        item for item in worktree_inherit
+        if item.startswith(("/", "~")) or ".." in item.replace("\\", "/").split("/")
+    ]
+    if escaping:
+        return [f"worktree_inherit paths must stay inside the repository: {', '.join(escaping)}"]
     return []
 
 

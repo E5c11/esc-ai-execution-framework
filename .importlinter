@@ -63,6 +63,7 @@ source_modules =
     esc_exec.root_cause
     esc_exec.sandbox
     esc_exec.task_context
+    esc_exec.trust
     esc_exec.ts_imports
     esc_exec.workflow_bootstrap
     esc_exec.yaml_io
@@ -115,6 +116,7 @@ source_modules =
     esc_exec.root_cause
     esc_exec.sandbox
     esc_exec.task_context
+    esc_exec.trust
     esc_exec.ts_imports
     esc_exec.workflow_bootstrap
     esc_exec.yaml_io
