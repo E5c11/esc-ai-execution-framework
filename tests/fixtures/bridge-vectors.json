@@ -1,0 +1,133 @@
+{
+  "protocol": "esc-ai-bridge/v1",
+  "notes": "All binary fields are base64url without padding except b64u[].bytes and *hex (lowercase hex). sealed = b64u(iv || ciphertext || tag), AES-256-GCM, 128-bit tag, additional data = UTF-8(aad).",
+  "b64u": [
+    {
+      "bytes": "",
+      "b64u": ""
+    },
+    {
+      "bytes": "00",
+      "b64u": "AA"
+    },
+    {
+      "bytes": "0001",
+      "b64u": "AAE"
+    },
+    {
+      "bytes": "000102",
+      "b64u": "AAEC"
+    },
+    {
+      "bytes": "00010203",
+      "b64u": "AAECAw"
+    },
+    {
+      "bytes": "0001020304",
+      "b64u": "AAECAwQ"
+    },
+    {
+      "bytes": "fbff",
+      "b64u": "-_8"
+    },
+    {
+      "bytes": "fbefbe",
+      "b64u": "----"
+    }
+  ],
+  "seal": [
+    {
+      "name": "phone record",
+      "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "iv": "ZGVmZ2hpamtsbW5v",
+      "record": "phone",
+      "machineUid": "Xq3vT9aBcD4eFgHiJkLmNoPqRs12",
+      "documentId": "p3yvF28uOZrVEqoMQa9AyQ",
+      "aad": "esc-ai-bridge/v1\nphone\nXq3vT9aBcD4eFgHiJkLmNoPqRs12\np3yvF28uOZrVEqoMQa9AyQ",
+      "plaintext": "eyJ2IjogMSwgInBob25lIjogInAzeXZGMjh1T1pyVkVxb01RYTlBeVEiLCAibGFiZWwiOiAiUGl4ZWwg4oCUIMWTIOKckyIsICJycElkIjogImVzYy1haS1icmlkZ2Uud2ViLmFwcCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9lc2MtYWktYnJpZGdlLndlYi5hcHAiLCAiY3JlZGVudGlhbElkIjogIlZka2FOV0ZvU3pMZlhsaWcyUmxvdVRlWXIwLVNTN280UGh5WVlsN0F5RFEiLCAicHVibGljS2V5IjogImItN01qQmJGVlIyZjZ6NjE5MzR0cDNPX2FMMmUtY1VwSjg2eXlHNVdpU3MiLCAiYWxnIjogLTcsICJ2YXBpZCI6IHsicHVibGljS2V5IjogIkJDMXhGa0szSnJCRUFXSjhxZnVzTXZYSVV3LXhrRHpFMndJbGh4ZVNHa2lCb2Z6a05qaFVfNGlNXzB1T2VIWFdBTUpvSTVCQktvejNtemZRc1JGSXNQbyIsICJwcml2YXRlS2V5IjogIkdLdy1jMFB3Rm9rTVVRNlQtVFVtRVduWjRfVmxRMlFwZ3ctdkNUVDAtT1EifSwgInN1YnNjcmlwdGlvbiI6IG51bGx9",
+      "sealed": "ZGVmZ2hpamtsbW5vMzmoREPJZ7IeQC-AtQsP33jiJHq4FYU0lenZB6HR8w3lhg2RLSvafazRVB_fLqutfje63QBoEUGClMD2DQExqs0f--xK2Bkpq02fM1juE9xEWnpHxOjsr_KTRK0fdCt_-RTwUAo9yFyf2vyq0GTfgUwJuj_jEc1AwgqpnvXRe6Qf_vGFC0ArT64seHLs4nLj5rffanBp5eBU9RsjlHjEltlVBWaw_reEADnvoKob8LTal5XFXtRgnRRuZByn2W3-53xV3cchJGk7JjIPcnuLTBFquiKlKHnfnnFhn4mcM9FuBcDWlchBfHjqCoOaM7arZuc-mMewnfiIr3snEFvX-CIDwLhLUO2RiF-_14uEMjCK6iFNhwVQSO5vZnAZGzQat9YvSwNHzZ0C9D__uJKviT0xeasKNDaecZJdUKSSKWj3G9WAfX1iofSASmDtVB9O85JODfJLgbDMs_jBRN-Mebz-vdACf22nhfj5umpwph1OkfMW0oyA_jNVvfNXsNGGB3keOebViUHDrVK5e_7K579KZ3m0Mf2Gi2IYT65VSRwVMjELtEqXa9QbpryyVKsTM99zzZM5L4tTz8H8FBrFJXMJCC-cRRFaQPPQIy9SfmXLcKSeKBvQMnxzCSm40JLvGjbQ8LVYKs7GJLb--MVftw"
+    },
+    {
+      "name": "request record",
+      "key": "ekA4mhhE11FNexfTM_BCNAbmxafu5p-0zcO_1XpN5pM",
+      "iv": "DIstHXopglnDCKmz",
+      "record": "request",
+      "machineUid": "Xq3vT9aBcD4eFgHiJkLmNoPqRs12",
+      "documentId": "cw6Tir42EkDFNLp70oJRsw",
+      "aad": "esc-ai-bridge/v1\nrequest\nXq3vT9aBcD4eFgHiJkLmNoPqRs12\ncw6Tir42EkDFNLp70oJRsw",
+      "plaintext": "eyJ2IjoxLCJyZXF1ZXN0IjoiY3c2VGlyNDJFa0RGTkxwNzBvSlJzdyIsIm1hY2hpbmUiOiJYcTN2VDlhQmNENGVGZ0hpSmtMbU5vUHFSczEyIiwia2luZCI6InJlcG9zaXRvcnktdHJ1c3QiLCJ0aXRsZSI6ImFtcG0tYmFja2VuZDogY29tbWFuZHMgY2hhbmdlZCBzaW5jZSBhcHByb3ZhbCIsInJlcG9zaXRvcnkiOiJhbXBtLWJhY2tlbmQiLCJzdGF0ZSI6ImNoYW5nZWQiLCJsaW5lcyI6WyJ-IGdhdGUgdW5pdDogLi9ncmFkbGV3IHRlc3QgLT4gLi9ncmFkbGV3IHRlc3QgLS1vZmZsaW5lIiwiKyBsaW50OiAuL2dyYWRsZXcga3RsaW50Q2hlY2siXSwiY3JlYXRlZCI6IjIwMjYtMTItMTJUMTA6MDA6MDArMDA6MDAiLCJleHBpcmVzIjoiMjAyNi0xMi0xM1QxMDowMDowMCswMDowMCJ9",
+      "sealed": "DIstHXopglnDCKmzad1h67NhjMXlxkpm5rQfd_pdk-kVGvPCWJwxQjz6JnJmD-BP3GnXidQsWsymsUpxNRuBQ3drX8pvTgMCmzGxqTGYDVToDPgzHQgnkjypEwdNjQrAjnvZ-ZTkTyLlcnggeYq5HxWLL7_lZ846AeEoePARdIEq-p4m-vJCYh64X-0ryPiMC4nNEpx_jJKaGJSX91JZDQGtj5tIvFfsJ6AiKaOpADtM4ddSmuoNK9OnuKSK1cZ_sRvXQX8suR17x4Xmi74HbnWiGi6Dn-NcPQcBu9s850Ezs8bxIGAD6dSo-3B0SCFpf3Wh8l-FyEXnn-cXPGVrbh6HJj15yEStTx5HsZmf1sWwXbDM3GTZXwPDiHEUSmNCLDBf2JBn1drozzcYSofTRBUK6ilQn7SBghhEpGx5uTc_XeIq-jCLUGA6hXk3hmHFEqZ1X53kx3dT51Udp38FfEMcBuos0P-aFq0DONF_nEMZsaZaOyrRL2wHODVGm3ioOSvV0VzC6JsRG1Soy_cCAm8tLAPvTcAKexNllovSHA"
+    },
+    {
+      "name": "empty plaintext",
+      "key": "ekA4mhhE11FNexfTM_BCNAbmxafu5p-0zcO_1XpN5pM",
+      "iv": "AAAAAAAAAAAAAAAA",
+      "record": "request",
+      "machineUid": "Xq3vT9aBcD4eFgHiJkLmNoPqRs12",
+      "documentId": "cw6Tir42EkDFNLp70oJRsw",
+      "aad": "esc-ai-bridge/v1\nrequest\nXq3vT9aBcD4eFgHiJkLmNoPqRs12\ncw6Tir42EkDFNLp70oJRsw",
+      "plaintext": "",
+      "sealed": "AAAAAAAAAAAAAAAAp7t8iFhdMI4lusovJW1i-g"
+    }
+  ],
+  "answerChallenge": [
+    {
+      "machineUid": "Xq3vT9aBcD4eFgHiJkLmNoPqRs12",
+      "requestId": "cw6Tir42EkDFNLp70oJRsw",
+      "decision": "approve",
+      "plaintext": "eyJ2IjoxLCJyZXF1ZXN0IjoiY3c2VGlyNDJFa0RGTkxwNzBvSlJzdyIsIm1hY2hpbmUiOiJYcTN2VDlhQmNENGVGZ0hpSmtMbU5vUHFSczEyIiwia2luZCI6InJlcG9zaXRvcnktdHJ1c3QiLCJ0aXRsZSI6ImFtcG0tYmFja2VuZDogY29tbWFuZHMgY2hhbmdlZCBzaW5jZSBhcHByb3ZhbCIsInJlcG9zaXRvcnkiOiJhbXBtLWJhY2tlbmQiLCJzdGF0ZSI6ImNoYW5nZWQiLCJsaW5lcyI6WyJ-IGdhdGUgdW5pdDogLi9ncmFkbGV3IHRlc3QgLT4gLi9ncmFkbGV3IHRlc3QgLS1vZmZsaW5lIiwiKyBsaW50OiAuL2dyYWRsZXcga3RsaW50Q2hlY2siXSwiY3JlYXRlZCI6IjIwMjYtMTItMTJUMTA6MDA6MDArMDA6MDAiLCJleHBpcmVzIjoiMjAyNi0xMi0xM1QxMDowMDowMCswMDowMCJ9",
+      "plaintextSha256hex": "db838ef39adfebd35e27709135a51b6bd5bca52b4057d49134536e55064f4f16",
+      "message": "esc-ai-bridge/v1\nanswer\nXq3vT9aBcD4eFgHiJkLmNoPqRs12\ncw6Tir42EkDFNLp70oJRsw\napprove\ndb838ef39adfebd35e27709135a51b6bd5bca52b4057d49134536e55064f4f16",
+      "challenge": "nXhi10O0ekSmIJNS_9xzkcDdz7hBdIRk_GjNuFjt7Ps"
+    },
+    {
+      "machineUid": "Xq3vT9aBcD4eFgHiJkLmNoPqRs12",
+      "requestId": "cw6Tir42EkDFNLp70oJRsw",
+      "decision": "deny",
+      "plaintext": "eyJ2IjoxLCJyZXF1ZXN0IjoiY3c2VGlyNDJFa0RGTkxwNzBvSlJzdyIsIm1hY2hpbmUiOiJYcTN2VDlhQmNENGVGZ0hpSmtMbU5vUHFSczEyIiwia2luZCI6InJlcG9zaXRvcnktdHJ1c3QiLCJ0aXRsZSI6ImFtcG0tYmFja2VuZDogY29tbWFuZHMgY2hhbmdlZCBzaW5jZSBhcHByb3ZhbCIsInJlcG9zaXRvcnkiOiJhbXBtLWJhY2tlbmQiLCJzdGF0ZSI6ImNoYW5nZWQiLCJsaW5lcyI6WyJ-IGdhdGUgdW5pdDogLi9ncmFkbGV3IHRlc3QgLT4gLi9ncmFkbGV3IHRlc3QgLS1vZmZsaW5lIiwiKyBsaW50OiAuL2dyYWRsZXcga3RsaW50Q2hlY2siXSwiY3JlYXRlZCI6IjIwMjYtMTItMTJUMTA6MDA6MDArMDA6MDAiLCJleHBpcmVzIjoiMjAyNi0xMi0xM1QxMDowMDowMCswMDowMCJ9",
+      "plaintextSha256hex": "db838ef39adfebd35e27709135a51b6bd5bca52b4057d49134536e55064f4f16",
+      "message": "esc-ai-bridge/v1\nanswer\nXq3vT9aBcD4eFgHiJkLmNoPqRs12\ncw6Tir42EkDFNLp70oJRsw\ndeny\ndb838ef39adfebd35e27709135a51b6bd5bca52b4057d49134536e55064f4f16",
+      "challenge": "7Svy3xr1MsPmLxTo4zHTSYvOiIvvMPxy_P0RKDqqXeQ"
+    },
+    {
+      "machineUid": "Xq3vT9aBcD4eFgHiJkLmNoPqRs12",
+      "requestId": "cw6Tir42EkDFNLp70oJRsw",
+      "decision": "approve",
+      "plaintext": "eyJ2IjoxLCJyZXF1ZXN0IjoiY3c2VGlyNDJFa0RGTkxwNzBvSlJzdyIsIm1hY2hpbmUiOiJYcTN2VDlhQmNENGVGZ0hpSmtMbU5vUHFSczEyIiwia2luZCI6InJlcG9zaXRvcnktdHJ1c3QiLCJ0aXRsZSI6ImFtcG0tYmFja2VuZDogY29tbWFuZHMgY2hhbmdlZCBzaW5jZSBhcHByb3ZhbCIsInJlcG9zaXRvcnkiOiJhbXBtLWJhY2tlbmQiLCJzdGF0ZSI6ImNoYW5nZWQiLCJsaW5lcyI6WyJ-IGdhdGUgdW5pdDogLi9ncmFkbGV3IHRlc3QgLT4gLi9ncmFkbGV3IHRlc3QgLS1vZmZsaW5lIiwiKyBsaW50OiAuL2dyYWRsZXcga3RsaW50Q2hlY2siXSwiY3JlYXRlZCI6IjIwMjYtMTItMTJUMTA6MDA6MDArMDA6MDAiLCJleHBpcmVzIjoiMjAyNi0xMi0xM1QxMDowMDowMCswMDowMCJ9IA",
+      "plaintextSha256hex": "1f1bd28e92f771d1b06f4108e6bf42fc6b59315d5c5757032cc5702073845428",
+      "message": "esc-ai-bridge/v1\nanswer\nXq3vT9aBcD4eFgHiJkLmNoPqRs12\ncw6Tir42EkDFNLp70oJRsw\napprove\n1f1bd28e92f771d1b06f4108e6bf42fc6b59315d5c5757032cc5702073845428",
+      "challenge": "GcrdXewPqDqtW9IO4ExZOnDnScfEJACToYdL3xjCqi4"
+    }
+  ],
+  "checkCode": [
+    {
+      "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "sha256hex": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd",
+      "code": "848873"
+    },
+    {
+      "key": "ekA4mhhE11FNexfTM_BCNAbmxafu5p-0zcO_1XpN5pM",
+      "sha256hex": "eb703f55c6c080b04b0e283edb7e9dda849f7719c60cf13c539d7e500e296224",
+      "code": "002005"
+    },
+    {
+      "key": "BHglvpi3vg87bIqbmwVAl8kkhIMEsBqubdiQLMaY2rQ",
+      "sha256hex": "e589bc3fc693cea6add1a56969e7618e845080119490e6d3b2bd2c5b2cfb200a",
+      "code": "009087"
+    }
+  ],
+  "pairingFragment": [
+    {
+      "fragment": "#m=Xq3vT9aBcD4eFgHiJkLmNoPqRs12&k=ekA4mhhE11FNexfTM_BCNAbmxafu5p-0zcO_1XpN5pM&n=Dev%27s%20laptop%20%26%20build%20box%20%2F%20%C3%BC%2B1",
+      "machineUid": "Xq3vT9aBcD4eFgHiJkLmNoPqRs12",
+      "key": "ekA4mhhE11FNexfTM_BCNAbmxafu5p-0zcO_1XpN5pM",
+      "machineName": "Dev's laptop & build box / ü+1"
+    },
+    {
+      "fragment": "m=Xq3vT9aBcD4eFgHiJkLmNoPqRs12&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=Dev%27s+laptop+%26+build+box+%2F+%C3%BC%2B1",
+      "machineUid": "Xq3vT9aBcD4eFgHiJkLmNoPqRs12",
+      "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "machineName": "Dev's laptop & build box / ü+1"
+    }
+  ]
+}

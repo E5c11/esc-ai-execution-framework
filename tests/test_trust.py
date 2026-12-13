@@ -166,7 +166,7 @@ class ApprovalTests(unittest.TestCase):
 class TrustCommandTests(unittest.TestCase):
     def _run(self, registry, repository_id, answer="", interactive=True, revoke_flag=False):
         output = io.StringIO()
-        args = argparse.Namespace(repository=repository_id, revoke=revoke_flag)
+        args = argparse.Namespace(repository=repository_id, revoke=revoke_flag, phone=False)
         with redirect_stdout(output):
             code = _trust_command(args, registry, ask=lambda prompt: answer, interactive=interactive)
         return code, output.getvalue()

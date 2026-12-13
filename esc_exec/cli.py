@@ -1,33 +1,46 @@
 from __future__ import annotations
 
 import argparse
+import io
+import platform
 import sys
 import time
 from pathlib import Path
 
+import segno
+
 from esc_exec.adapters import detect_build_system
+from esc_exec.architecture import check_architecture, generate_architecture_profile
+from esc_exec.architecture_templates import TEMPLATES
+from esc_exec.bridge import forget_machine, load_machine, save_machine
+from esc_exec.bridge_relay import RelayError, ask_phone_to_trust, start_pairing, wait_for_pairing
+from esc_exec.checkpoints import create_checkpoint, inspect_checkpoint, update_checkpoint
 from esc_exec.contracts import CONTRACT_FORMATS, validate_contract, validate_contract_set
+from esc_exec.dependencies import analyze_impact, generate_dependency_graph, validate_dependency_graph
 from esc_exec.indexing import generate_indexes, match_components, validate_indexes
 from esc_exec.json_io import load_json, write_json
+from esc_exec.lint_config import TEMPLATES as LINT_TEMPLATES
+from esc_exec.lint_config import lint_coverage_table, write_eslint_config
 from esc_exec.manifests import overall_exit_code, validate_repository
+from esc_exec.measurement import compare_efficiency
 from esc_exec.onboarding import MANIFEST_GENERATORS, analyze_repository, apply_onboarding_answers
 from esc_exec.opencode_adapter import OpenCodeAdapter, OpenCodeClient, OpenCodeError
 from esc_exec.registry import (
-    add_ecosystem, add_route, default_registry_path, migrate_legacy_registry,
-    read_registry, resolve_route, validate_registry,
+    add_ecosystem,
+    add_route,
+    default_registry_path,
+    ecosystem_members,
+    migrate_legacy_registry,
+    read_registry,
+    resolve_route,
+    sandbox_settings,
+    validate_registry,
 )
 from esc_exec.reporting import summarize_junit
-from esc_exec.task_context import build_task_context, build_verification_plan, generate_verification_profile
-from esc_exec.verification_execution import DEFAULT_TIMEOUT_SECONDS, execute_verification_plan
-from esc_exec.architecture import check_architecture, generate_architecture_profile
-from esc_exec.architecture_templates import TEMPLATES
-from esc_exec.lint_config import TEMPLATES as LINT_TEMPLATES, lint_coverage_table, write_eslint_config
-from esc_exec.checkpoints import create_checkpoint, inspect_checkpoint, update_checkpoint
-from esc_exec.dependencies import analyze_impact, generate_dependency_graph, validate_dependency_graph
-from esc_exec.measurement import compare_efficiency
-from esc_exec.registry import ecosystem_members, sandbox_settings
 from esc_exec.sandbox import SandboxError, home_group, prune_groups, sandbox_root, sandbox_usage
+from esc_exec.task_context import build_task_context, build_verification_plan, generate_verification_profile
 from esc_exec.trust import UntrustedRepositoryError, approve, approved_record, revoke, trust_status
+from esc_exec.verification_execution import DEFAULT_TIMEOUT_SECONDS, execute_verification_plan
 
 
 def _registry_path(raw: str | None) -> Path:
@@ -70,6 +83,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     trust.add_argument("repository", nargs="?", help="Registered repository id")
     trust.add_argument("--revoke", action="store_true", help="Withdraw the approval: its commands stop running")
+    trust.add_argument(
+        "--phone", action="store_true",
+        help="Ask the paired phone instead (see `bridge pair`): waits for a passkey-signed answer",
+    )
+
+    bridge = subcommands.add_parser("bridge", help="Approve from your phone through esc-ai-bridge")
+    bridge_commands = bridge.add_subparsers(dest="bridge_command", required=True)
+    bridge_pair = bridge_commands.add_parser(
+        "pair", help="Pair a phone: shows a QR code to scan, then waits for the phone (run it in your own terminal)",
+    )
+    bridge_pair.add_argument("--name", default=platform.node() or "escape-ai machine", help="This machine's name on the phone")
+    bridge_pair.add_argument("--timeout", type=float, default=600, help="Seconds to wait for the phone")
+    bridge_commands.add_parser("status", help="Show this machine's pairing and its phones")
+    bridge_commands.add_parser("forget", help="Forget this machine's pairing (unpair on the phone too)")
 
     sandbox = subcommands.add_parser("sandbox", help="Inspect and reclaim the disk used by sandbox homes")
     sandbox_commands = sandbox.add_subparsers(dest="sandbox_command", required=True)
@@ -250,6 +277,70 @@ def _resolve_repository(value: str, registry: Path) -> Path:
     return resolve_route(registry, "repositories", value)
 
 
+def _trust_from_phone(registry: Path, repository_id: str, repository: Path) -> int:
+    try:
+        outcome = ask_phone_to_trust(registry, repository_id, repository)
+    except (RelayError, UntrustedRepositoryError) as exc:
+        print(f"NOT APPROVED: {exc}")
+        return 3
+    print(f"{'APPROVED  ' if outcome.decision == 'approve' else 'NOT APPROVED:'} {repository_id}: {outcome.detail}")
+    return 0 if outcome.decision == "approve" else 3
+
+
+def _bridge_command(args, registry: Path, show=print) -> int:
+    if args.bridge_command == "status":
+        state = load_machine(registry)
+        if state is None:
+            show("NOT PAIRED  run `esc-exec bridge pair` in your own terminal")
+            return 0
+        show(f"Machine     {state.name} ({state.machine_uid}) via {state.relay['site']}")
+        for phone in state.phones.values():
+            notifications = "notifications on" if phone.subscription else "notifications off"
+            show(f"  phone     {phone.label or phone.phone_id[:8]}  {notifications}")
+        if not state.phones:
+            show("  no phone has paired yet")
+        return 0
+    if args.bridge_command == "forget":
+        show("FORGOTTEN   unpair it on the phone too (Machines)" if forget_machine(registry) else "NOT PAIRED")
+        return 0
+    if load_machine(registry) is not None:
+        show("ALREADY PAIRED  run `esc-exec bridge forget` first to pair again")
+        return 2
+    try:
+        state, url, code = start_pairing(registry, args.name)
+    except RelayError as exc:
+        show(f"FAILED      {exc}")
+        return 2
+    return _finish_pairing(registry, state, url, code, args.timeout, show)
+
+
+def _finish_pairing(registry: Path, state, url: str, code: str, timeout: float, show) -> int:
+    show("Scan this with your phone's camera (it holds the pairing key: don't share or screenshot it):")
+    show(_qr_text(url))
+    show(f"Check code  {code}   (your phone must show the same code)")
+    show("Waiting for your phone...")
+    try:
+        state, problems = wait_for_pairing(state, timeout=timeout)
+    except RelayError as exc:
+        show(f"FAILED      {exc}")
+        return 2
+    for problem in problems:
+        show(f"ignored     {problem}")
+    if not state.paired:
+        show("NOT PAIRED  no phone answered in time; run `esc-exec bridge pair` again")
+        return 3
+    save_machine(registry, state)
+    labels = ", ".join(phone.label or phone.phone_id[:8] for phone in state.phones.values())
+    show(f"PAIRED      {state.name} with {labels}")
+    return 0
+
+
+def _qr_text(url: str) -> str:
+    buffer = io.StringIO()
+    segno.make(url, error="m").terminal(out=buffer, compact=True)
+    return buffer.getvalue()
+
+
 def _trust_command(args, registry: Path, ask=input, interactive=None) -> int:
     interactive = sys.stdin.isatty() if interactive is None else interactive
     repositories = read_registry(registry).get("repositories", {}) or {}
@@ -288,8 +379,12 @@ def _trust_command(args, registry: Path, ask=input, interactive=None) -> int:
         print(f"{repository_id} changed since you approved it (+ added, - removed, ~ changed):")
     for line in lines:
         print(f"  {line}" if state == "changed" else line)
+    if args.phone:
+        return _trust_from_phone(registry, repository_id, repository)
     if not interactive:
         print("NOT APPROVED: approving needs an interactive terminal (a script or an agent cannot approve)")
+        if load_machine(registry) is not None:
+            print(f"           or approve from your phone: esc-exec trust {repository_id} --phone")
         return 3
     answer = ask(f"Approve these for {repository_id}? Type the repository id to approve: ").strip()
     if answer != repository_id:
@@ -415,6 +510,8 @@ def main(argv: list[str] | None = None) -> int:
         return _sandbox_command(args, registry)
     if args.command == "trust":
         return _trust_command(args, registry)
+    if args.command == "bridge":
+        return _bridge_command(args, registry)
     if args.command == "route":
         category = {
             "repository": "repositories",

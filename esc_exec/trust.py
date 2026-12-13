@@ -20,12 +20,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from esc_exec.json_io import write_private_text
 from esc_exec.manifests import repository_manifest_path
 from esc_exec.yaml_io import load_yaml
 
@@ -297,21 +297,9 @@ def approve(registry_path: Path, repository_id: str, repository: Path, surface: 
         "surface": surface,
     }
     path = _record_path(registry_path, repository_id)
-    _write_private(path, json.dumps(record, indent=2, sort_keys=True) + "\n")
+    write_private_text(path, json.dumps(record, indent=2, sort_keys=True) + "\n")
     return record
 
-
-def _write_private(path: Path, text: str) -> None:
-    """Write atomically, readable and writable only by the operator: a ``0700`` trust directory (an existing one is
-    tightened) and ``0600`` files, so no other account on the machine can plant or alter an approval."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path.parent.chmod(0o700)
-    temporary = path.with_suffix(".json.tmp")
-    temporary.unlink(missing_ok=True)
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    temporary.replace(path)
 
 
 def revoke(registry_path: Path, repository_id: str) -> bool:
