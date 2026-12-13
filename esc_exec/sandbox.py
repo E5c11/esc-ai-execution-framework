@@ -28,7 +28,7 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from esc_exec.read_only import is_read_only
 
@@ -335,11 +335,12 @@ def _record_group_use(group_dir: Path, repository_id: str) -> None:
 def build_sandbox(
     *, level: str, repository_id: str, repository: Path, workdir: Path, settings: Mapping[str, Any] | None = None,
     host_env: Mapping[str, str] | None = None, host_home: Path | None = None,
-    ecosystems: Mapping[str, list[str]] | None = None,
+    ecosystems: Mapping[str, list[str]] | None = None, frameworks: Iterable[Path] = (),
 ) -> Sandbox:
     """The sandbox for one run of `repository_id`, working in `workdir` (the task's worktree, or the repository
     itself for a run on the live checkout). `settings` is the registry's `sandbox:` section; `ecosystems` maps
-    ecosystem name to repository ids (see `home_group`)."""
+    ecosystem name to repository ids (see `home_group`); `frameworks` are the registered framework checkouts,
+    visible read-only because a repository's instructions point the agent at their documents."""
     settings = settings or {}
     host_env = dict(os.environ if host_env is None else host_env)
     host_home = (host_home or Path.home()).resolve()
@@ -372,7 +373,10 @@ def build_sandbox(
     extra_roots = [Path(path).expanduser().resolve() for path in settings.get("toolchains") or []]
     extra_roots += [Path(host_env[name]).resolve() for name in TOOLCHAIN_HOME_VARIABLES if host_env.get(name)]
     explicit_reads = [Path(path).expanduser().resolve() for path in per_repository.get("read_paths") or []]
-    read_paths = tuple(dict.fromkeys(path for path in [*toolchain_roots, *extra_roots, *explicit_reads] if path.exists()))
+    framework_roots = [Path(path).expanduser().resolve() for path in frameworks]
+    read_paths = tuple(dict.fromkeys(
+        path for path in [*toolchain_roots, *extra_roots, *framework_roots, *explicit_reads] if path.exists()
+    ))
 
     # Claude Code's login is the one host credential that crosses into a sandbox: the agent cannot run without it,
     # and it is bound alone, never with the rest of ~/.claude (history, other sessions' transcripts, settings).
@@ -435,12 +439,13 @@ def run_sandbox(
 ) -> Sandbox:
     """The sandbox for a run, from the machine-local registry: the one entry point adapters and the orchestrator
     share, so the agent, `worktree_setup` and the verification gates of a run always get the same sandbox."""
-    from esc_exec.registry import configured_access_level, ecosystem_members, sandbox_settings
+    from esc_exec.registry import configured_access_level, ecosystem_members, framework_paths, sandbox_settings
 
     level = resolve_access_level(configured_access_level(registry_path, repository_id), work_type)
     return build_sandbox(
         level=level, repository_id=repository_id, repository=repository, workdir=workdir,
         settings=sandbox_settings(registry_path), ecosystems=ecosystem_members(registry_path),
+        frameworks=framework_paths(registry_path),
     )
 
 

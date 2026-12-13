@@ -220,6 +220,12 @@ def sandbox_settings(path: Path) -> dict[str, Any]:
     return settings if isinstance(settings, dict) else {}
 
 
+def framework_paths(path: Path) -> list[Path]:
+    """The checkouts of every registered framework (`frameworks.<id>.path`)."""
+    frameworks = read_registry(path).get("frameworks") or {}
+    return [Path(entry["path"]) for entry in frameworks.values() if isinstance(entry, dict) and entry.get("path")]
+
+
 def ecosystem_members(path: Path) -> dict[str, list[str]]:
     """Ecosystem name -> its repository ids (esc_exec.sandbox.home_group shares a sandbox home per ecosystem)."""
     ecosystems = read_registry(path).get("ecosystems") or {}

@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from esc_exec.registry import (
-    configured_access_level, sandbox_settings, set_access_level, validate_registry,
+    configured_access_level, framework_paths, sandbox_settings, set_access_level, validate_registry,
 )
 from esc_exec.model import ManifestState
 from esc_exec.sandbox import (
@@ -85,6 +85,12 @@ class RegistryAccessTests(unittest.TestCase):
             })
             self.assertEqual(ManifestState.VALID, validate_registry(registry).state)
             self.assertEqual(["FIREBASE_TOKEN"], sandbox_settings(registry)["repositories"]["r"]["env_passthrough"])
+
+    def test_framework_paths_come_from_the_registered_frameworks(self):
+        with TemporaryDirectory() as directory:
+            registry = Path(directory) / "system.yaml"
+            write_yaml(registry, {"schema_version": 1, "frameworks": {"arch": {"path": "/opt/arch"}}})
+            self.assertEqual([Path("/opt/arch")], framework_paths(registry))
 
 
 class EnvironmentTests(unittest.TestCase):
@@ -323,12 +329,25 @@ class RealSandboxTests(unittest.TestCase):
     def tearDown(self):
         self._directory.cleanup()
 
-    def _sandbox(self, level: str, workdir: Path | None = None, ecosystems=None) -> Sandbox:
+    def _sandbox(self, level: str, workdir: Path | None = None, ecosystems=None, frameworks=()) -> Sandbox:
         return build_sandbox(
             level=level, repository_id="repo", repository=self.repository, workdir=workdir or self.worktree,
             settings={"root": str(Path(self._directory.name) / "sandboxes")}, host_env=self.host_env,
-            host_home=self.home, ecosystems=ecosystems,
+            host_home=self.home, ecosystems=ecosystems, frameworks=frameworks,
         )
+
+    def test_registered_frameworks_are_readable_but_never_writable(self):
+        framework = self.home / "src/esc-ai-architecture-framework"
+        (framework / "core").mkdir(parents=True)
+        (framework / "core/coupling.md").write_text("rules", encoding="utf-8")
+        script = (
+            f'cat {framework}/core/coupling.md 2>/dev/null && echo; '
+            f'echo x > {framework}/core/coupling.md 2>/dev/null && echo WROTE; true'
+        )
+        self.assertEqual("", self._sh(self._sandbox(SANDBOXED), script).stdout.strip())  # hidden unless registered
+        result = self._sh(self._sandbox(SANDBOXED, frameworks=[framework]), script)
+        self.assertEqual(["rules"], result.stdout.split(), result.stderr)
+        self.assertEqual("rules", (framework / "core/coupling.md").read_text(encoding="utf-8"))
 
     def test_shared_caches_are_readable_but_never_writable(self):
         _fake_host_caches(self.home)
