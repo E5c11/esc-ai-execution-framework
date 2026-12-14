@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from esc_exec.json_io import write_json
 from esc_exec.reporting import summarize_coverage_report, summarize_junit_reports
@@ -81,11 +82,18 @@ def _not_run_check(check: dict[str, Any], status: str) -> dict[str, Any]:
     }
 
 
+def _file_name(gate_id: str, check_id: str) -> str:
+    """One flat, file-safe name per gate and check. Check ids carry component ids, which can be npm scoped
+    package names (`@scope/name-typecheck`): a `/` there would point into a directory that doesn't exist.
+    Percent-encoding keeps the name readable and distinct ids distinct."""
+    return f"{quote(gate_id, safe='')}-{quote(check_id, safe='')}"
+
+
 def _log_paths(run_dir: Path, relative_to: Path, gate_id: str, check_id: str) -> tuple[Path, Path, str, str]:
     logs_dir = run_dir / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
-    stdout_file = logs_dir / f"{gate_id}-{check_id}.stdout.log"
-    stderr_file = logs_dir / f"{gate_id}-{check_id}.stderr.log"
+    stdout_file = logs_dir / f"{_file_name(gate_id, check_id)}.stdout.log"
+    stderr_file = logs_dir / f"{_file_name(gate_id, check_id)}.stderr.log"
     try:
         stdout_relative = str(stdout_file.relative_to(relative_to))
         stderr_relative = str(stderr_file.relative_to(relative_to))
@@ -114,7 +122,7 @@ def _locate_report(
     if not matches:
         return None, None
     profile_path = workspace_root / report["profile"]
-    output = run_dir / "reports" / f"{gate_id}-{check['id']}-summary.json"
+    output = run_dir / "reports" / f"{_file_name(gate_id, check['id'])}-summary.json"
     try:
         report_format = load_yaml(profile_path).get("profile", {}).get("format")
     except (OSError, ValueError):
