@@ -5,6 +5,7 @@ from typing import Any
 
 from esc_exec.framework_descriptor import check_framework_compatibility
 from esc_exec.adapters import detect_build_system
+from esc_exec.extension_loading import parse_requirement
 from esc_exec.gradle import component_structure, detect_gradle_repository, gradle_project_paths
 from esc_exec.model import ManifestState, ValidationResult
 from esc_exec.npm import detect_npm_repository, npm_component_structure
@@ -33,6 +34,15 @@ COMPONENTS_DIR = "components"
 def repository_manifest_path(root: Path) -> Path:
     """Absolute path to the repository manifest's storage location."""
     return root / ESC_AI_DIR / REPOSITORY_MANIFEST
+
+
+def declared_extensions(root: Path) -> list[Any]:
+    """The repository manifest's `extensions:` (what its work needs; esc_exec.extension_loading), as written."""
+    path = repository_manifest_path(root)
+    if not path.exists():
+        return []
+    declared = (load_yaml(path) or {}).get("extensions")
+    return declared if isinstance(declared, list) else ([declared] if declared is not None else [])
 
 
 def repository_manifest_relative_path() -> str:
@@ -222,6 +232,23 @@ def _testing_errors(data: dict[str, Any]) -> list[str]:
             ):
                 errors.append(f"testing.platforms.{name}.source_sets must be a non-empty list of non-empty strings")
             errors.extend(_testing_facts_errors(declaration, f"testing.platforms.{name}"))
+    return errors
+
+
+def _extensions_errors(data: dict[str, Any]) -> list[str]:
+    """Optional `extensions:`, the extensions this repository's work needs (esc_exec.extension_loading): a list of
+    `name`, `name>=version` or `name==version`. Declaring one never installs or enables it; a run checks it."""
+    declared = data.get("extensions")
+    if declared is None:
+        return []
+    if not isinstance(declared, list):
+        return ["extensions must be a list such as [acme, other>=1.2]"]
+    errors = []
+    for index, entry in enumerate(declared):
+        try:
+            parse_requirement(entry)
+        except ValueError as exc:
+            errors.append(f"extensions[{index}]: {exc}")
     return errors
 
 
@@ -481,6 +508,7 @@ def validate_repository(root: Path, registry_path: Path | None = None) -> list[V
     repo_messages.extend(_final_checks_errors(repository))
     repo_messages.extend(_testing_errors(repository))
     repo_messages.extend(_documentation_errors(repository))
+    repo_messages.extend(_extensions_errors(repository))
     results.append(ValidationResult(
         ManifestState.INVALID if repo_messages else ManifestState.VALID,
         str(repository_path),

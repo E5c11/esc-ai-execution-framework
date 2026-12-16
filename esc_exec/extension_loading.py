@@ -40,6 +40,7 @@ from esc_exec.json_io import write_private_text
 ENTRY_POINT_GROUP = "esc_ai.extensions"
 _API = re.compile(r"^(\d+)\.(\d+)$")
 _REPOSITORY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_REQUIREMENT = re.compile(r"^\s*([a-z][a-z0-9_-]*)\s*(?:(>=|==)\s*(\d+(?:\.\d+)*))?\s*$")
 
 
 class ExtensionError(RuntimeError):
@@ -227,6 +228,98 @@ def require_enabled_for(registry_path: Path, source: str, repository_id: str) ->
             f"the extension `{source}` is not enabled for `{repository_id}`: "
             f"esc-exec extensions enable {source} --repository {repository_id}"
         )
+
+
+# --- what a repository needs (step 4) --------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Requirement:
+    name: str
+    operator: str | None = None  # ">=" or "=="
+    version: str | None = None
+
+    def __str__(self) -> str:
+        return f"{self.name}{self.operator or ''}{self.version or ''}"
+
+    def satisfied_by(self, version: str) -> bool:
+        if self.operator is None:
+            return True
+        have, want = _numeric(version), _numeric(self.version or "")
+        if have is None or want is None:
+            return False
+        width = max(len(have), len(want))
+        have, want = have + (0,) * (width - len(have)), want + (0,) * (width - len(want))
+        return have >= want if self.operator == ">=" else have == want
+
+
+def _numeric(version: str) -> tuple[int, ...] | None:
+    parts = version.split(".")
+    return tuple(int(part) for part in parts) if all(part.isdigit() for part in parts) else None
+
+
+def parse_requirement(entry: object) -> Requirement:
+    """`name`, `name>=1.2` or `name==1.2.0`, as a repository's `esc-execution.yaml` `extensions:` lists it."""
+    match = _REQUIREMENT.match(entry) if isinstance(entry, str) else None
+    if match is None:
+        raise ValueError(f"{entry!r} is not an extension requirement such as `acme` or `acme>=1.2`")
+    return Requirement(match.group(1), match.group(2), match.group(3))
+
+
+def work_type_source(work_type: str | None) -> str:
+    """The extension a work type belongs to (`acme:audit` -> `acme`), or the core."""
+    return work_type.split(":", 1)[0] if isinstance(work_type, str) and ":" in work_type else CORE
+
+
+def extension_blockers(
+    registry_path: Path, registry: Registry, repository_id: str, declared: list[object] | None, work_type: str | None,
+    available: list[Installed] | None = None, import_module: Callable[[str], Any] | None = None,
+) -> list[str]:
+    """Everything that stops a run of `work_type` in `repository_id` on extension grounds, after loading every
+    enabled extension into `registry` (idempotent). Empty when the run may go ahead.
+
+    - each extension the repository declares needs is installed once, enabled for this repository (gate 3) at the
+      approved code (gate 2), the required version, and loaded (gate 4);
+    - an extension's work type must exist, and its extension must be one the repository declares: a task cannot
+      pull in an extension its repository did not ask for.
+    """
+    available = installed() if available is None else available
+    report = load_enabled(registry_path, registry, available, import_module)
+    blockers = []
+    requirements = []
+    for entry in declared or []:
+        try:
+            requirements.append(parse_requirement(entry))
+        except ValueError as exc:
+            blockers.append(f"esc-execution.yaml extensions: {exc}")
+    for requirement in requirements:
+        name = requirement.name
+        try:
+            item = _only(name, available)
+        except ExtensionError as exc:
+            blockers.append(f"{exc}; this repository needs `{requirement}`")
+            continue
+        if not requirement.satisfied_by(item.version):
+            blockers.append(f"this repository needs `{requirement}`; installed is {item.package} {item.version}")
+            continue
+        try:
+            require_enabled_for(registry_path, name, repository_id)
+        except ExtensionError as exc:
+            blockers.append(str(exc))
+            continue
+        if name in report.problems:
+            blockers.append(report.problems[name])
+        elif name not in registry.extensions:
+            blockers.append(f"`{name}` is enabled but was not loaded")
+    source = work_type_source(work_type)
+    if source != CORE:
+        if source not in {requirement.name for requirement in requirements}:
+            blockers.append(
+                f"work type `{work_type}` belongs to the extension `{source}`, which this repository does not declare "
+                f"(esc-execution.yaml extensions:)"
+            )
+        elif source in registry.extensions and work_type not in registry.work_types:
+            blockers.append(f"the extension `{source}` has no work type `{work_type}`")
+    return blockers
 
 
 # --- loading -------------------------------------------------------------------------------------------------------

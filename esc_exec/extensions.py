@@ -71,8 +71,10 @@ StageHook = Callable[[Any], Any]
 
 @dataclass(frozen=True)
 class StageHooks:
-    """An extension stage's behaviour: called with the run's context before dispatch and after it. The core's own
-    stages are run by esc-ai-orchestrator's runtime (STAGE_RUNNERS) and register no hooks here."""
+    """An extension stage's behaviour: called with the run's context (esc-ai-orchestrator's RunContext: contracts,
+    repository, run directory, plan, ...) before dispatch and after it, in procedure order. A hook returns None when
+    the stage passes, or a list of blockers: a `before` hook's stop the run before the agent is dispatched, an
+    `after` hook's fail it. The core's own stages are run by the runtime (STAGE_RUNNERS) and register no hooks."""
 
     before: StageHook | None = None
     after: StageHook | None = None

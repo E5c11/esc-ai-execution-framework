@@ -273,3 +273,102 @@ class CommandTests(_Installed):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RequirementTests(unittest.TestCase):
+    def test_parse_and_satisfy(self) -> None:
+        from esc_exec.extension_loading import parse_requirement
+
+        self.assertTrue(parse_requirement("acme").satisfied_by("0.0.1"))
+        self.assertTrue(parse_requirement("acme>=1.2").satisfied_by("1.2.0"))
+        self.assertTrue(parse_requirement("acme >= 1.2").satisfied_by("1.10"))
+        self.assertFalse(parse_requirement("acme>=1.2").satisfied_by("1.1.9"))
+        self.assertTrue(parse_requirement("acme==1.2").satisfied_by("1.2.0"))
+        self.assertFalse(parse_requirement("acme==1.2").satisfied_by("1.2.1"))
+        self.assertFalse(parse_requirement("acme>=1.2").satisfied_by("1.2rc1"))
+        for bad in ("Acme", "acme>1", "acme>=x", "", 3, None, "acme:audit"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                parse_requirement(bad)
+
+
+class RepositoryDeclarationTests(_Installed):
+    def blockers(self, declared, work_type=None, registry=None):
+        from esc_exec.extension_loading import extension_blockers
+
+        return extension_blockers(self.registry_path, registry or trial_registry(), "content", declared, work_type,
+                                  self.available())
+
+    def enable(self, name, repositories=("content",)):
+        item = self.one(name)
+        enable(self.registry_path, item, code_fingerprint(item), list(repositories))
+
+    def test_nothing_declared_and_a_core_work_type_is_clear(self) -> None:
+        self.assertEqual(self.blockers(None, "feature"), [])
+
+    def test_a_declared_extension_must_be_installed_enabled_here_and_new_enough(self) -> None:
+        self.assertIn("no installed package", self.blockers(["acme"])[0])
+        self.install("acme", version="1.0.0")
+        self.assertIn("not enabled", self.blockers(["acme"])[0])
+        self.enable("acme", ["other"])
+        self.assertIn("not enabled for `content`", self.blockers(["acme"])[0])
+        self.enable("acme", ["content"])
+        self.assertEqual(self.blockers(["acme"]), [])
+        self.assertIn("installed is", self.blockers(["acme>=1.1"])[0])
+
+    def test_a_declared_extension_that_fails_to_load_blocks(self) -> None:
+        self.install("acme", BREAKS_CONTRACT)
+        self.enable("acme")
+        self.assertIn("verify", self.blockers(["acme"])[0])
+
+    def test_an_extension_work_type_needs_its_extension_declared(self) -> None:
+        self.install("acme")
+        self.enable("acme")
+        registry = trial_registry()
+        self.assertIn("does not declare", self.blockers([], "acme:audit", registry)[0])
+        self.assertEqual(self.blockers(["acme"], "acme:audit", registry), [])
+        self.assertIn("no work type", self.blockers(["acme"], "acme:nothing", registry)[0])
+
+    def test_a_malformed_declaration_blocks(self) -> None:
+        self.assertIn("not an extension requirement", self.blockers(["Acme!"])[0])
+
+
+class ExtensionWorkTypeTests(_Installed):
+    def test_contracts_accept_a_prefixed_work_type_and_still_refuse_nonsense(self) -> None:
+        from esc_exec.contracts import validate_contract
+        from esc_exec.yaml_io import write_yaml
+
+        def messages(work_type):
+            path = self.root / "task.yaml"
+            write_yaml(path, {"schema_version": 1, "task": {
+                "id": "t-1", "title": "t", "repository": "content", "objective": "o", "status": "ready",
+                "work_type": work_type, "completion_conditions": ["c"]}})
+            return " ".join(validate_contract("task", path).messages)
+
+        self.assertNotIn("work_type", messages("acme:audit"))
+        self.assertIn("work_type", messages("knitting"))
+        self.assertIn("work_type", messages("Acme:Audit"))
+
+    def test_a_read_only_extension_work_type_is_read_only_once_loaded(self) -> None:
+        from esc_exec import extension_loading
+        from esc_exec.read_only import is_read_only
+
+        self.install("acme", GOOD.replace(
+            "    api.context_provider", '    api.work_type("survey", ["route", review, "report"], read_only=True)\n'
+                                       "    api.context_provider"))
+        registry = default_registry()
+        saved = extension_loading._snapshot(registry)
+        try:
+            self.assertFalse(is_read_only("acme:survey"))
+            load_one(registry, self.one("acme"))
+            self.assertTrue(is_read_only("acme:survey"))
+            self.assertFalse(is_read_only("acme:audit"))
+        finally:
+            extension_loading._restore(registry, saved)
+
+    def test_the_repository_manifest_validates_extensions(self) -> None:
+        from esc_exec.manifests import _extensions_errors
+
+        self.assertEqual(_extensions_errors({}), [])
+        self.assertEqual(_extensions_errors({"extensions": ["acme", "other>=1.2"]}), [])
+        self.assertEqual(len(_extensions_errors({"extensions": ["acme", "Nope!"]})), 1)
+        self.assertEqual(len(_extensions_errors({"extensions": "acme"})), 1)
