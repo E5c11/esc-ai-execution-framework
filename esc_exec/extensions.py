@@ -103,6 +103,7 @@ class Registry:
         self.stage_sources: dict[str, str] = {}
         self.work_types: dict[str, WorkType] = {}
         self.context_providers: dict[str, ContextProvider] = {}
+        self.extensions: dict[str, str] = {}  # loaded extension name -> "package version"
 
     def api(self, source: str) -> ExtensionAPI:
         """The API one source registers through: `CORE` for the core, otherwise the extension's name, which is the

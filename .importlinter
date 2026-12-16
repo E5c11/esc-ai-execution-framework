@@ -44,6 +44,7 @@ source_modules =
     esc_exec.dependencies
     esc_exec.execution_settings
     esc_exec.extensions
+    esc_exec.extension_loading
     esc_exec.framework_descriptor
     esc_exec.gradle
     esc_exec.grounding
@@ -100,6 +101,7 @@ source_modules =
     esc_exec.dependencies
     esc_exec.execution_settings
     esc_exec.extensions
+    esc_exec.extension_loading
     esc_exec.framework_descriptor
     esc_exec.gradle
     esc_exec.grounding
