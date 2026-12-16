@@ -5,6 +5,7 @@ from typing import Any
 
 from esc_exec.framework_descriptor import check_framework_compatibility
 from esc_exec.adapters import detect_build_system
+from esc_exec.context_entries import manifest_errors as context_command_errors
 from esc_exec.extension_loading import parse_requirement
 from esc_exec.gradle import component_structure, detect_gradle_repository, gradle_project_paths
 from esc_exec.model import ManifestState, ValidationResult
@@ -509,6 +510,7 @@ def validate_repository(root: Path, registry_path: Path | None = None) -> list[V
     repo_messages.extend(_testing_errors(repository))
     repo_messages.extend(_documentation_errors(repository))
     repo_messages.extend(_extensions_errors(repository))
+    repo_messages.extend(context_command_errors(repository))
     results.append(ValidationResult(
         ManifestState.INVALID if repo_messages else ManifestState.VALID,
         str(repository_path),

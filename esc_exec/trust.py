@@ -134,6 +134,14 @@ def command_surface(repository: Path) -> dict[str, Any]:
         "gates": [],
         "problems": [],
     }
+    # Context commands (esc_exec.context_entries) run before the agent, inside its sandbox. Present only when
+    # declared, so repositories without any keep the fingerprint they were approved with.
+    context = [
+        {"id": entry.get("id"), "command": list(entry.get("command") or [])}
+        for entry in manifest.get("context_commands") or [] if isinstance(entry, dict)
+    ]
+    if context:
+        surface["context_commands"] = context
     for component in sorted(manifest.get("components") or [], key=lambda item: item.get("id", "")):
         component_id = component.get("id")
         manifest_file = _inside_repository(repository, component.get("manifest", ""))
@@ -159,6 +167,7 @@ def command_surface(repository: Path) -> dict[str, Any]:
         *surface["worktree_setup"],
         *(check["command"] for check in surface["final_checks"]),
         *(check["command"] for check in surface["gates"]),
+        *(entry["command"] for entry in surface.get("context_commands", [])),
     ]
     for command in commands:
         if command:
@@ -182,6 +191,8 @@ def _flatten(surface: dict[str, Any]) -> dict[str, str]:
         lines[f"final_check {check['id']}"] = " ".join(check["command"])
     for check in surface.get("gates", []):
         lines[f"gate {check['component']}/{check['gate']}/{check['id']}"] = " ".join(check["command"])
+    for entry in surface.get("context_commands", []):
+        lines[f"context_command {entry['id']}"] = " ".join(entry["command"])
     for name, value in surface.get("indirections", {}).items():
         if isinstance(value, dict):
             if not value:
@@ -211,6 +222,8 @@ def describe_surface(surface: dict[str, Any]) -> list[str]:
             list(surface.get("worktree_inherit", [])))
     section("Repository-wide final checks:",
             [f"{check['id']}: {' '.join(check['command'])}" for check in surface.get("final_checks", [])])
+    section("Context commands, run before the agent starts to give it its task context:",
+            [f"{entry['id']}: {' '.join(entry['command'])}" for entry in surface.get("context_commands", [])])
     counts: dict[str, int] = {}
     for check in surface.get("gates", []):
         command = " ".join(check["command"])

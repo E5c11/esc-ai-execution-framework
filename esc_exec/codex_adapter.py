@@ -15,10 +15,12 @@ from esc_exec.instructions import build_instruction_bundle
 from esc_exec.json_io import write_json
 from esc_exec.model import ManifestState
 from esc_exec.registry import configured_access_level, resolve_route
-from esc_exec.sandbox import require_trusted, resolve_access_level
+from esc_exec.sandbox import require_trusted, resolve_access_level, run_sandbox
 from esc_exec.architecture_lookup import architecture_prompt_lines
 from esc_exec.roadmap import roadmap_prompt_line
 from esc_exec.procedure_prompt import procedure_prompt_lines
+from esc_exec.context_entries import prompt_lines as context_prompt_lines
+from esc_exec.context_providers import provide_for_run
 from esc_exec.task_context import build_task_context
 from esc_exec.yaml_io import load_yaml
 from esc_exec.measurement import run_metrics
@@ -168,6 +170,8 @@ class CodexAdapter:
         run_dir = repository / ".esc-ai" / "runs" / run_id
         run_dir.mkdir(parents=True, exist_ok=False)
         context = build_task_context(repository, task_path, run_dir / "task-context.json", registry_path=self.registry_path)
+        # The task's `context:` entries (esc_exec.context_entries), provided before dispatch and put in the prompt.
+        task_context = provide_for_run(task_doc, repository, run_dir, sandbox=run_sandbox(self.registry_path, task["repository"], repository, repository, task.get("work_type")))
         events: list[dict[str, Any]] = []
         messages: list[dict[str, Any]] = []
         self._event(events, run_id, "run.started", "orchestrator", {"task_id": task["id"]})
@@ -182,7 +186,7 @@ class CodexAdapter:
         write_json(run_dir / "instruction-bundle.json", {"schema_version": 1, "levels": instruction_bundle})
         try:
             messages = self.client.run(
-                repository, self._prompt(context, sandbox, repository), sandbox, adapter.get("configuration", {}).get("model"),
+                repository, self._prompt(context, sandbox, repository, task_context), sandbox, adapter.get("configuration", {}).get("model"),
                 timeout=task_timeout_seconds(task_doc),
             )
             outcome = self._outcome(messages)
@@ -284,7 +288,7 @@ class CodexAdapter:
             return "You may edit files and run shell commands within the workspace."
         return "You have full workspace and system access -- use it only as strictly necessary."
 
-    def _prompt(self, context: dict[str, Any], sandbox: str, repository: Path) -> str:
+    def _prompt(self, context: dict[str, Any], sandbox: str, repository: Path, task_context: list = ()) -> str:
         components = context["routing"]["components"]
         lines = [f"Objective: {context['task']['objective']}"]
         roadmap_line = roadmap_prompt_line(repository)
@@ -301,6 +305,7 @@ class CodexAdapter:
             lines += architecture_prompt_lines(component)
         if context["scope"]["paths"]:
             lines.append(f"Task paths: {', '.join(context['scope']['paths'])}.")
+        lines += context_prompt_lines(task_context)
         return "\n".join(lines + ["Return a concise evidence-based result."])
 
     @staticmethod
