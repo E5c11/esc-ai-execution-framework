@@ -8,7 +8,8 @@
 #   entrypoint  : __main__, cli
 #   application : conversation, onboarding, ai_suggestions
 #   gateways    : claude_code_adapter, claude_client, codex_adapter, opencode_adapter,
-#                 verification_execution, worktree, environment, processes  (processes, network, git)
+#                 verification_execution, worktree, environment, processes, bridge_relay
+#                 (processes, network, git)
 #   core        : everything else -- manifests, indexing, planning, contracts, procedures, ...
 
 [importlinter]
@@ -37,6 +38,7 @@ source_modules =
     esc_exec.architecture_lookup
     esc_exec.architecture_templates
     esc_exec.baseline
+    esc_exec.bridge
     esc_exec.checkpoints
     esc_exec.contracts
     esc_exec.dependencies
@@ -61,7 +63,9 @@ source_modules =
     esc_exec.reporting
     esc_exec.roadmap
     esc_exec.root_cause
+    esc_exec.sandbox
     esc_exec.task_context
+    esc_exec.trust
     esc_exec.ts_imports
     esc_exec.workflow_bootstrap
     esc_exec.yaml_io
@@ -78,6 +82,7 @@ forbidden_modules =
     esc_exec.worktree
     esc_exec.environment
     esc_exec.processes
+    esc_exec.bridge_relay
 
 [importlinter:contract:core-does-no-io]
 name = Core modules run no processes and open no sockets or databases
@@ -88,6 +93,7 @@ source_modules =
     esc_exec.architecture_lookup
     esc_exec.architecture_templates
     esc_exec.baseline
+    esc_exec.bridge
     esc_exec.checkpoints
     esc_exec.contracts
     esc_exec.dependencies
@@ -112,7 +118,9 @@ source_modules =
     esc_exec.reporting
     esc_exec.roadmap
     esc_exec.root_cause
+    esc_exec.sandbox
     esc_exec.task_context
+    esc_exec.trust
     esc_exec.ts_imports
     esc_exec.workflow_bootstrap
     esc_exec.yaml_io

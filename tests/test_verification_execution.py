@@ -67,6 +67,30 @@ class ExecuteVerificationPlanTests(unittest.TestCase):
             result = validate_contract("verification-result", run_dir / "verification-result.json")
             self.assertEqual(ManifestState.VALID, result.state, result.messages)
 
+    def test_scoped_npm_component_ids_get_flat_log_files(self):
+        """A check id built from an npm scoped package name (`@scope/name-typecheck`) used to name a log file
+        inside a missing `component-@scope/` directory, and verification crashed with FileNotFoundError."""
+        plan = _plan([
+            {"id": "focused", "status": "not-applicable", "checks": []},
+            {"id": "component", "status": "ready", "checks": [
+                {"id": "@example/domain-typecheck", "command": _ok_command()},
+                {"id": "@example/server-typecheck", "command": _ok_command()},
+            ]},
+            {"id": "impact", "status": "not-applicable", "checks": []},
+            {"id": "final", "status": "not-applicable", "checks": []},
+        ])
+        with TemporaryDirectory() as temp:
+            workspace = Path(temp)
+            run_dir = workspace / ".esc-ai" / "runs" / "run-1"
+            document = execute_verification_plan(plan, workspace, run_dir)
+            self.assertEqual("passed", document["status"])
+            checks = document["gates"][1]["checks"]
+            paths = [workspace / check["stdout_path"] for check in checks]
+            self.assertTrue(all(path.is_file() for path in paths))
+            self.assertTrue(all(path.parent == run_dir / "logs" for path in paths))
+            self.assertEqual(2, len({path.name for path in paths}))
+            self.assertIn("%40example%2Fdomain-typecheck", paths[0].name)
+
     def test_failure_stops_remaining_gates_and_checks(self):
         plan = _plan([
             {"id": "focused", "status": "not-applicable", "checks": []},

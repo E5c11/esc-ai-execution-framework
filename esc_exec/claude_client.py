@@ -8,6 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from esc_exec.claude_policy import HARD_DENY_SETTINGS
+from esc_exec.sandbox import Sandbox
+
+# Every invocation, at every access level: never load the repository's own `.claude/settings.json` (hooks, env,
+# permissions) or `.claude/settings.local.json`, and reach no MCP server -- not the repository's `.mcp.json`, not the
+# operator's own connectors. A repository is content to work on, never configuration for the agent working on it.
+ISOLATION_FLAGS = ["--setting-sources", "user", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
 
 
 def claude_cli_available(binary: str = "claude") -> bool:
@@ -80,7 +86,7 @@ class ClaudeCodeClient:
     def _invoke(
         self, directory: Path, prompt: str, tools: list[str], output_format: str,
         model: str | None = None, resume_session_id: str | None = None, verbose: bool = False,
-        timeout: float | None = None,
+        timeout: float | None = None, sandbox: Sandbox | None = None,
     ) -> str:
         timeout = timeout or self.timeout
         command = [
@@ -88,6 +94,7 @@ class ClaudeCodeClient:
             "--permission-mode", "bypassPermissions",
             "--tools", ",".join(tools),
             "--settings", json.dumps(HARD_DENY_SETTINGS),
+            *ISOLATION_FLAGS,
         ]
         if verbose:
             command.append("--verbose")
@@ -95,9 +102,12 @@ class ClaudeCodeClient:
             command += ["--model", model]
         if resume_session_id:
             command += ["--resume", resume_session_id]
+        env = None
+        if sandbox is not None:
+            command, env = sandbox.wrap(command, directory)
         try:
             result = subprocess.run(
-                command, cwd=directory, input=prompt, capture_output=True, text=True, timeout=timeout,
+                command, cwd=directory, input=prompt, capture_output=True, text=True, timeout=timeout, env=env,
             )
         except FileNotFoundError as exc:
             raise ClaudeCodeError(f"`{self.binary}` not found -- is Claude Code installed and on PATH?") from exc
@@ -110,6 +120,7 @@ class ClaudeCodeClient:
     def run(
         self, directory: Path, prompt: str, tools: list[str],
         model: str | None = None, resume_session_id: str | None = None, timeout: float | None = None,
+        sandbox: Sandbox | None = None,
     ) -> list[dict[str, Any]]:
         """
         The full-fidelity path: NDJSON message stream (init/assistant/user/result),
@@ -119,6 +130,7 @@ class ClaudeCodeClient:
         """
         stdout = self._invoke(
             directory, prompt, tools, "stream-json", model, resume_session_id, verbose=True, timeout=timeout,
+            sandbox=sandbox,
         )
         messages: list[dict[str, Any]] = []
         for line in stdout.splitlines():

@@ -1,28 +1,46 @@
 from __future__ import annotations
 
 import argparse
+import io
+import platform
+import sys
+import time
 from pathlib import Path
 
+import segno
+
 from esc_exec.adapters import detect_build_system
+from esc_exec.architecture import check_architecture, generate_architecture_profile
+from esc_exec.architecture_templates import TEMPLATES
+from esc_exec.bridge import forget_machine, load_machine, save_machine
+from esc_exec.bridge_relay import RelayError, ask_phone_to_trust, start_pairing, wait_for_pairing
+from esc_exec.checkpoints import create_checkpoint, inspect_checkpoint, update_checkpoint
 from esc_exec.contracts import CONTRACT_FORMATS, validate_contract, validate_contract_set
+from esc_exec.dependencies import analyze_impact, generate_dependency_graph, validate_dependency_graph
 from esc_exec.indexing import generate_indexes, match_components, validate_indexes
 from esc_exec.json_io import load_json, write_json
+from esc_exec.lint_config import TEMPLATES as LINT_TEMPLATES
+from esc_exec.lint_config import lint_coverage_table, write_eslint_config
 from esc_exec.manifests import overall_exit_code, validate_repository
+from esc_exec.measurement import compare_efficiency
 from esc_exec.onboarding import MANIFEST_GENERATORS, analyze_repository, apply_onboarding_answers
 from esc_exec.opencode_adapter import OpenCodeAdapter, OpenCodeClient, OpenCodeError
 from esc_exec.registry import (
-    add_ecosystem, add_route, default_registry_path, migrate_legacy_registry,
-    read_registry, resolve_route, validate_registry,
+    add_ecosystem,
+    add_route,
+    default_registry_path,
+    ecosystem_members,
+    migrate_legacy_registry,
+    read_registry,
+    resolve_route,
+    sandbox_settings,
+    validate_registry,
 )
 from esc_exec.reporting import summarize_junit
+from esc_exec.sandbox import SandboxError, home_group, prune_groups, sandbox_root, sandbox_usage
 from esc_exec.task_context import build_task_context, build_verification_plan, generate_verification_profile
+from esc_exec.trust import UntrustedRepositoryError, approve, approved_record, revoke, trust_status
 from esc_exec.verification_execution import DEFAULT_TIMEOUT_SECONDS, execute_verification_plan
-from esc_exec.architecture import check_architecture, generate_architecture_profile
-from esc_exec.architecture_templates import TEMPLATES
-from esc_exec.lint_config import TEMPLATES as LINT_TEMPLATES, lint_coverage_table, write_eslint_config
-from esc_exec.checkpoints import create_checkpoint, inspect_checkpoint, update_checkpoint
-from esc_exec.dependencies import analyze_impact, generate_dependency_graph, validate_dependency_graph
-from esc_exec.measurement import compare_efficiency
 
 
 def _registry_path(raw: str | None) -> Path:
@@ -56,6 +74,41 @@ def build_parser() -> argparse.ArgumentParser:
     route_ecosystem_add = route_ecosystem_commands.add_parser("add")
     route_ecosystem_add.add_argument("name")
     route_ecosystem_add.add_argument("repositories", nargs="+")
+
+    trust = subcommands.add_parser(
+        "trust", help="Review and approve the exact commands a repository makes escape-ai run",
+        description="With a repository: show its commands (or what changed since you approved them) and ask you "
+                    "to approve. Approving needs an interactive terminal. Without one: the trust state of every "
+                    "registered repository.",
+    )
+    trust.add_argument("repository", nargs="?", help="Registered repository id")
+    trust.add_argument("--revoke", action="store_true", help="Withdraw the approval: its commands stop running")
+    trust.add_argument(
+        "--phone", action="store_true",
+        help="Ask the paired phone instead (see `bridge pair`): waits for a passkey-signed answer",
+    )
+
+    bridge = subcommands.add_parser("bridge", help="Approve from your phone through esc-ai-bridge")
+    bridge_commands = bridge.add_subparsers(dest="bridge_command", required=True)
+    bridge_pair = bridge_commands.add_parser(
+        "pair", help="Pair a phone: shows a QR code to scan, then waits for the phone (run it in your own terminal)",
+    )
+    bridge_pair.add_argument("--name", default=platform.node() or "escape-ai machine", help="This machine's name on the phone")
+    bridge_pair.add_argument("--timeout", type=float, default=600, help="Seconds to wait for the phone")
+    bridge_commands.add_parser("status", help="Show this machine's pairing and its phones")
+    bridge_commands.add_parser("forget", help="Forget this machine's pairing (unpair on the phone too)")
+
+    sandbox = subcommands.add_parser("sandbox", help="Inspect and reclaim the disk used by sandbox homes")
+    sandbox_commands = sandbox.add_subparsers(dest="sandbox_command", required=True)
+    sandbox_commands.add_parser("usage", help="Size, last use and repositories of every sandbox home")
+    sandbox_prune = sandbox_commands.add_parser(
+        "prune", help="Delete sandbox homes (their caches download again on next use); prune when no run is active",
+    )
+    sandbox_prune.add_argument("groups", nargs="*", help="Sandbox home groups to delete (see `sandbox usage`)")
+    sandbox_prune.add_argument(
+        "--orphaned", action="store_true", help="Also every home no registered repository maps to any more",
+    )
+    sandbox_prune.add_argument("--yes", action="store_true", help="Delete; without it, only show what would go")
 
     system = subcommands.add_parser("system", help="Manage the machine-local system catalog itself")
     system_commands = system.add_subparsers(dest="system_command", required=True)
@@ -224,6 +277,186 @@ def _resolve_repository(value: str, registry: Path) -> Path:
     return resolve_route(registry, "repositories", value)
 
 
+def _trust_from_phone(registry: Path, repository_id: str, repository: Path) -> int:
+    try:
+        outcome = ask_phone_to_trust(registry, repository_id, repository)
+    except (RelayError, UntrustedRepositoryError) as exc:
+        print(f"NOT APPROVED: {exc}")
+        return 3
+    print(f"{'APPROVED  ' if outcome.decision == 'approve' else 'NOT APPROVED:'} {repository_id}: {outcome.detail}")
+    return 0 if outcome.decision == "approve" else 3
+
+
+def _bridge_command(args, registry: Path, show=print) -> int:
+    if args.bridge_command == "status":
+        state = load_machine(registry)
+        if state is None:
+            show("NOT PAIRED  run `esc-exec bridge pair` in your own terminal")
+            return 0
+        show(f"Machine     {state.name} ({state.machine_uid}) via {state.relay['site']}")
+        for phone in state.phones.values():
+            notifications = "notifications on" if phone.subscription else "notifications off"
+            show(f"  phone     {phone.label or phone.phone_id[:8]}  {notifications}")
+        if not state.phones:
+            show("  no phone has paired yet")
+        return 0
+    if args.bridge_command == "forget":
+        show("FORGOTTEN   unpair it on the phone too (Machines)" if forget_machine(registry) else "NOT PAIRED")
+        return 0
+    if load_machine(registry) is not None:
+        show("ALREADY PAIRED  run `esc-exec bridge forget` first to pair again")
+        return 2
+    try:
+        state, url, code = start_pairing(registry, args.name)
+    except RelayError as exc:
+        show(f"FAILED      {exc}")
+        return 2
+    return _finish_pairing(registry, state, url, code, args.timeout, show)
+
+
+def _finish_pairing(registry: Path, state, url: str, code: str, timeout: float, show) -> int:
+    show("Scan this with your phone's camera (it holds the pairing key: don't share or screenshot it):")
+    show(_qr_text(url))
+    show(f"Check code  {code}   (your phone must show the same code)")
+    show("Waiting for your phone...")
+    try:
+        state, problems = wait_for_pairing(state, timeout=timeout)
+    except RelayError as exc:
+        show(f"FAILED      {exc}")
+        return 2
+    for problem in problems:
+        show(f"ignored     {problem}")
+    if not state.paired:
+        show("NOT PAIRED  no phone answered in time; run `esc-exec bridge pair` again")
+        return 3
+    save_machine(registry, state)
+    labels = ", ".join(phone.label or phone.phone_id[:8] for phone in state.phones.values())
+    show(f"PAIRED      {state.name} with {labels}")
+    return 0
+
+
+def _qr_text(url: str) -> str:
+    buffer = io.StringIO()
+    segno.make(url, error="m").terminal(out=buffer, compact=True)
+    return buffer.getvalue()
+
+
+def _trust_command(args, registry: Path, ask=input, interactive=None) -> int:
+    interactive = sys.stdin.isatty() if interactive is None else interactive
+    repositories = read_registry(registry).get("repositories", {}) or {}
+    if not args.repository:
+        print(f"Trust: {registry.parent / 'trust'}")
+        for repository_id in sorted(repositories):
+            try:
+                state, lines, _ = trust_status(registry, repository_id, resolve_route(registry, "repositories", repository_id))
+            except (KeyError, FileNotFoundError, OSError, ValueError) as exc:
+                print(f"  {repository_id:<28} ERROR      {exc}")
+                continue
+            record = approved_record(registry, repository_id) or {}
+            detail = {
+                "trusted": f"approved {record.get('approved_at', '?')}",
+                "changed": f"{len(lines)} change(s) since {record.get('approved_at', '?')}",
+                "untrusted": "never approved",
+            }[state]
+            print(f"  {repository_id:<28} {state.upper():<10} {detail}")
+        return 0
+    repository_id = args.repository
+    if args.revoke:
+        print(f"REVOKED    {repository_id}" if revoke(registry, repository_id) else f"NO ACTION  {repository_id} was not approved")
+        return 0
+    try:
+        repository = resolve_route(registry, "repositories", repository_id)
+    except (KeyError, FileNotFoundError) as exc:
+        print(f"INCOMPLETE {exc.args[0]}")
+        return 2
+    state, lines, surface = trust_status(registry, repository_id, repository)
+    if state == "trusted":
+        print(f"TRUSTED    {repository_id}: nothing changed since you approved it")
+        return 0
+    if state == "untrusted":
+        print(f"{repository_id} ({repository}) would make escape-ai run or use:")
+    else:
+        print(f"{repository_id} changed since you approved it (+ added, - removed, ~ changed):")
+    for line in lines:
+        print(f"  {line}" if state == "changed" else line)
+    if args.phone:
+        return _trust_from_phone(registry, repository_id, repository)
+    if not interactive:
+        print("NOT APPROVED: approving needs an interactive terminal (a script or an agent cannot approve)")
+        if load_machine(registry) is not None:
+            print(f"           or approve from your phone: esc-exec trust {repository_id} --phone")
+        return 3
+    answer = ask(f"Approve these for {repository_id}? Type the repository id to approve: ").strip()
+    if answer != repository_id:
+        print("NOT APPROVED")
+        return 3
+    try:
+        approve(registry, repository_id, repository, surface)
+    except UntrustedRepositoryError as exc:
+        print(f"NOT APPROVED: {exc}")
+        return 3
+    print(f"APPROVED   {repository_id}")
+    return 0
+
+
+def _human_size(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
+
+
+def _sandbox_command(args, registry: Path) -> int:
+    settings = sandbox_settings(registry)
+    root = sandbox_root(settings, Path.home())
+    ecosystems = ecosystem_members(registry)
+    expected: dict[str, list[str]] = {}
+    for repository_id in read_registry(registry).get("repositories", {}) or {}:
+        try:
+            expected.setdefault(home_group(repository_id, settings, ecosystems), []).append(repository_id)
+        except SandboxError:
+            continue
+    usage = sandbox_usage(root, expected)
+    if args.sandbox_command == "usage":
+        print(f"Sandbox homes: {root}")
+        if not usage:
+            print("  (none yet)")
+        for entry in usage:
+            last = time.strftime("%Y-%m-%d %H:%M", time.localtime(entry["last_used"])) if entry["last_used"] else "unknown"
+            state = ", ".join(entry["registered"]) if entry["registered"] else "ORPHANED (no registered repository)"
+            print(f"  {entry['group']:<28} {_human_size(entry['bytes']):>9}  last used {last}  {state}")
+        print(f"  {'total':<28} {_human_size(sum(entry['bytes'] for entry in usage)):>9}")
+        print("Shared read-only from your home (not counted): Gradle caches and distributions, Kotlin/Native compilers")
+        return 0
+    targets = list(dict.fromkeys([
+        *args.groups, *(entry["group"] for entry in usage if args.orphaned and not entry["registered"]),
+    ]))
+    if not targets:
+        print("NO ACTION  name sandbox home groups to delete, or pass --orphaned")
+        return 0
+    known = {entry["group"]: entry for entry in usage}
+    unknown = [group for group in targets if group not in known]
+    if unknown:
+        print(f"INVALID    no sandbox home: {', '.join(unknown)} (see `esc-exec sandbox usage`)")
+        return 1
+    if not args.yes:
+        for group in targets:
+            print(f"WOULD DELETE {group} ({_human_size(known[group]['bytes'])}) {known[group]['path']}")
+        print("Re-run with --yes to delete.")
+        return 0
+    try:
+        removed = prune_groups(root, targets)
+    except SandboxError as exc:
+        print(f"INVALID    {exc}")
+        return 1
+    for entry in removed:
+        print(f"DELETED    {entry['group']} ({_human_size(entry['bytes'])})")
+    print(f"Freed {_human_size(sum(entry['bytes'] for entry in removed))}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     registry = _registry_path(args.registry)
@@ -273,6 +506,12 @@ def main(argv: list[str] | None = None) -> int:
         if result["missing_documents"]:
             print(f"  missing documents: {result['missing_documents']}")
         return 0
+    if args.command == "sandbox":
+        return _sandbox_command(args, registry)
+    if args.command == "trust":
+        return _trust_command(args, registry)
+    if args.command == "bridge":
+        return _bridge_command(args, registry)
     if args.command == "route":
         category = {
             "repository": "repositories",

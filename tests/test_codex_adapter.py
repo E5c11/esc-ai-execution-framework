@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 from esc_exec.codex_adapter import CodexAdapter, CodexError, codex_auth_status, sandbox_for_policy
 from esc_exec.contracts import validate_contract
 from esc_exec.model import ManifestState
-from esc_exec.registry import add_route
+from esc_exec.registry import add_route, set_access_level
 from esc_exec.indexing import generate_indexes
 from esc_exec.roadmap import save_project_roadmap
 from esc_exec.manifests import (
@@ -15,6 +15,12 @@ from esc_exec.manifests import (
 )
 from esc_exec.yaml_io import load_yaml, write_yaml
 
+
+
+def _register_trusted(registry, repository_id, repository):
+    """These tests are about the adapter, not the sandbox: run at `trusted` (esc_exec.sandbox has its own tests)."""
+    add_route(registry, "repositories", repository_id, repository)
+    set_access_level(registry, repository_id, "trusted")
 
 def _event_stream(*, thread_id="thread-created", summary="The content component owns lesson publishing.", command_exit_code=0, include_error=False):
     """Reconstructs the real event shape observed from a live `codex -a never exec
@@ -84,7 +90,7 @@ class CodexAdapterTests(unittest.TestCase):
             root = Path(temp)
             registry = root / "registry.yaml"
             repository = self._repository(root)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             client = FakeCodexClient()
             run_dir = CodexAdapter(client, registry).execute(
                 examples / "task.yaml", examples / "workspace.yaml",
@@ -111,7 +117,7 @@ class CodexAdapterTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             registry = root / "registry.yaml"
-            add_route(registry, "repositories", "ampm-backend", self._repository(root))
+            _register_trusted(registry, "ampm-backend", self._repository(root))
             task = load_yaml(examples / "task.yaml")
             task["execution"]["timeout_minutes"] = 90
             task_path = root / "task.yaml"
@@ -131,7 +137,7 @@ class CodexAdapterTests(unittest.TestCase):
             root = Path(temp)
             registry = root / "registry.yaml"
             repository = self._repository(root)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             save_project_roadmap(repository, "ampm-backend", "A lesson-publishing app.", "Core flow built.", "Adding review next.")
             client = FakeCodexClient()
             CodexAdapter(client, registry).execute(
@@ -157,7 +163,7 @@ class CodexAdapterTests(unittest.TestCase):
                 "architecture": {"profile_ids": ["ORCH-BE-FEAT"]},
             })
             generate_indexes(repository)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             framework_root = root / "architecture-framework"
             framework_root.mkdir()
             (framework_root / "index.json").write_text(json.dumps({
@@ -181,7 +187,7 @@ class CodexAdapterTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             registry = root / "registry.yaml"
-            add_route(registry, "repositories", "ampm-backend", self._repository(root))
+            _register_trusted(registry, "ampm-backend", self._repository(root))
             client = FakeCodexClient(messages=_event_stream(include_error=True))
             with self.assertRaises(CodexError):
                 CodexAdapter(client, registry).execute(
@@ -198,7 +204,7 @@ class CodexAdapterTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             registry = root / "registry.yaml"
-            add_route(registry, "repositories", "ampm-backend", self._repository(root))
+            _register_trusted(registry, "ampm-backend", self._repository(root))
             with self.assertRaises(CodexError):
                 CodexAdapter(FakeNoOutcomeClient(), registry).execute(
                     examples / "task.yaml", examples / "workspace.yaml",
@@ -217,7 +223,7 @@ class CodexAdapterTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             registry = root / "registry.yaml"
-            add_route(registry, "repositories", "ampm-backend", self._repository(root))
+            _register_trusted(registry, "ampm-backend", self._repository(root))
             with self.assertRaises(CodexError):
                 CodexAdapter(FakeRaisingClient(), registry).execute(
                     examples / "task.yaml", examples / "workspace.yaml",
@@ -230,7 +236,7 @@ class CodexAdapterTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             registry = root / "registry.yaml"
-            add_route(registry, "repositories", "ampm-backend", self._repository(root))
+            _register_trusted(registry, "ampm-backend", self._repository(root))
             with self.assertRaises(ValueError):
                 CodexAdapter(FakeCodexClient(), registry).execute(
                     examples / "task.yaml", examples / "workspace.yaml",
@@ -266,7 +272,7 @@ class CodexAdapterTests(unittest.TestCase):
             root = Path(temp)
             registry = root / "registry.yaml"
             repository = self._repository(root)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             policy_path = root / "edit-policy.yaml"
             write_yaml(policy_path, {
                 "schema_version": 1,
@@ -291,7 +297,7 @@ class CodexAdapterTests(unittest.TestCase):
             root = Path(temp)
             registry = root / "registry.yaml"
             repository = self._repository(root)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             run_dir = CodexAdapter(FakeCodexClient(), registry).execute(
                 examples / "task.yaml", examples / "workspace.yaml", examples / "adapter-codex.yaml", examples / "policy.yaml",
             )
@@ -310,7 +316,7 @@ class CodexAdapterTests(unittest.TestCase):
             root = Path(temp)
             registry = root / "registry.yaml"
             repository = self._repository(root)
-            add_route(registry, "repositories", "ampm-backend", repository)
+            _register_trusted(registry, "ampm-backend", repository)
             client = FakeCodexClient(messages=_event_stream(command_exit_code=1))
             run_dir = CodexAdapter(client, registry).execute(
                 examples / "task.yaml", examples / "workspace.yaml", examples / "adapter-codex.yaml", examples / "policy.yaml",

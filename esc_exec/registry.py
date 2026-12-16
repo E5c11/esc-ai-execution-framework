@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -184,6 +185,117 @@ def _hooks_errors(hooks: Any) -> list[str]:
     return messages
 
 
+ACCESS_LEVELS: tuple[str, ...] = ("read-only", "sandboxed", "trusted")
+_GROUP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def configured_access_level(path: Path, repository_id: str) -> str | None:
+    """
+    The access level configured for `repository_id` under `access:` (its own entry, else `access.default`), or
+    None when neither is set; esc_exec.sandbox.resolve_access_level applies the built-in default and the read-only
+    work types. Machine-local on purpose: a repository must never be able to declare itself trusted.
+    """
+    access = read_registry(path).get("access") or {}
+    level = (access.get("repositories") or {}).get(repository_id) or access.get("default")
+    return level if isinstance(level, str) and level else None
+
+
+def set_access_level(path: Path, repository_id: str | None, level: str) -> None:
+    """Sets `access.repositories.<repository_id>`, or `access.default` when `repository_id` is None."""
+    if level not in ACCESS_LEVELS:
+        raise ValueError(f"unknown access level `{level}`; known levels: {', '.join(ACCESS_LEVELS)}")
+    data = read_registry(path)
+    data.setdefault("schema_version", 1)
+    access = data.setdefault("access", {})
+    if repository_id is None:
+        access["default"] = level
+    else:
+        access.setdefault("repositories", {})[repository_id] = level
+    write_yaml(path, data)
+
+
+def sandbox_settings(path: Path) -> dict[str, Any]:
+    """The registry's `sandbox:` section (sandbox home root, extra toolchains, per-repository passthrough)."""
+    settings = read_registry(path).get("sandbox") or {}
+    return settings if isinstance(settings, dict) else {}
+
+
+def framework_paths(path: Path) -> list[Path]:
+    """The checkouts of every registered framework (`frameworks.<id>.path`)."""
+    frameworks = read_registry(path).get("frameworks") or {}
+    return [Path(entry["path"]) for entry in frameworks.values() if isinstance(entry, dict) and entry.get("path")]
+
+
+def ecosystem_members(path: Path) -> dict[str, list[str]]:
+    """Ecosystem name -> its repository ids (esc_exec.sandbox.home_group shares a sandbox home per ecosystem)."""
+    ecosystems = read_registry(path).get("ecosystems") or {}
+    return {
+        name: list(ecosystem.get("repositories") or [])
+        for name, ecosystem in ecosystems.items() if isinstance(ecosystem, dict)
+    }
+
+
+def _access_errors(access: Any) -> list[str]:
+    if access is None:
+        return []
+    if not isinstance(access, dict) or not set(access) <= {"default", "repositories"}:
+        return ["access must be a mapping with optional 'default' and 'repositories' fields"]
+    messages: list[str] = []
+    if "default" in access and access["default"] not in ACCESS_LEVELS:
+        messages.append(f"access.default must be one of {', '.join(ACCESS_LEVELS)}")
+    repositories = access.get("repositories", {})
+    if not isinstance(repositories, dict):
+        messages.append("access.repositories must be a mapping of repository id to access level")
+    else:
+        for repository_id, level in repositories.items():
+            if level not in ACCESS_LEVELS:
+                messages.append(f"access.repositories.{repository_id} must be one of {', '.join(ACCESS_LEVELS)}")
+    return messages
+
+
+def _string_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) and item for item in value)
+
+
+def _sandbox_errors(sandbox: Any) -> list[str]:
+    if sandbox is None:
+        return []
+    if not isinstance(sandbox, dict) or not set(sandbox) <= {"root", "toolchains", "repositories", "shared_caches"}:
+        return ["sandbox must be a mapping with optional 'root', 'toolchains', 'shared_caches' and 'repositories' fields"]
+    messages: list[str] = []
+    if "root" in sandbox and (not isinstance(sandbox["root"], str) or not sandbox["root"].strip()):
+        messages.append("sandbox.root must be a non-empty path")
+    if "toolchains" in sandbox and not _string_list(sandbox["toolchains"]):
+        messages.append("sandbox.toolchains must be a list of paths")
+    if "shared_caches" in sandbox and not isinstance(sandbox["shared_caches"], bool):
+        messages.append("sandbox.shared_caches must be true or false")
+    repositories = sandbox.get("repositories", {})
+    if not isinstance(repositories, dict):
+        messages.append("sandbox.repositories must be a mapping of repository id to settings")
+        return messages
+    for repository_id, settings in repositories.items():
+        if not isinstance(settings, dict) or not set(settings) <= {"env_passthrough", "read_paths", "home_group"}:
+            messages.append(
+                f"sandbox.repositories.{repository_id} must be a mapping with optional 'env_passthrough', "
+                "'read_paths' and 'home_group'"
+            )
+            continue
+        if "home_group" in settings and (
+            not isinstance(settings["home_group"], str) or not _GROUP_NAME.match(settings["home_group"])
+        ):
+            messages.append(
+                f"sandbox.repositories.{repository_id}.home_group must be letters, digits, '.', '_' or '-'"
+            )
+        if "env_passthrough" in settings and not _string_list(settings["env_passthrough"]):
+            messages.append(f"sandbox.repositories.{repository_id}.env_passthrough must be a list of variable names")
+        if "read_paths" in settings and (
+            not _string_list(settings["read_paths"])
+            or not all(Path(item).expanduser().is_absolute() for item in settings["read_paths"])
+        ):
+            messages.append(f"sandbox.repositories.{repository_id}.read_paths must be a list of absolute paths")
+    return messages
+
+
 def resolve_route(path: Path, category: str, route_id: str) -> Path:
     data = read_registry(path)
     route = data.get(category, {}).get(route_id)
@@ -225,7 +337,7 @@ def validate_registry(path: Path) -> ValidationResult:
         messages.append("schema_version must be 1")
     known_top_level = {
         "schema_version", "repositories", "frameworks", "ecosystems",
-        "orchestrator", "ui", "credentials", "providers", "default_policy", "hooks",
+        "orchestrator", "ui", "credentials", "providers", "default_policy", "hooks", "access", "sandbox",
     }
     unknown = sorted(set(data) - known_top_level)
     for key in unknown:
@@ -276,6 +388,8 @@ def validate_registry(path: Path) -> ValidationResult:
         ):
             messages.append("credentials.provider must be a non-empty string naming the provider")
     messages.extend(_hooks_errors(data.get("hooks")))
+    messages.extend(_access_errors(data.get("access")))
+    messages.extend(_sandbox_errors(data.get("sandbox")))
     default_policy = data.get("default_policy")
     if default_policy is not None and (not isinstance(default_policy, str) or not default_policy.strip()):
         messages.append("default_policy must be a non-empty string naming a policy profile")

@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from esc_exec.sandbox import Sandbox
+
 
 class WorktreeError(RuntimeError):
     pass
@@ -95,8 +97,13 @@ def copy_inherited_files(repository: Path, worktree: Path, files: list[str]) -> 
     subset that was actually copied, for the caller to log/record.
     """
     copied = []
+    root = repository.resolve()
     for relative in files:
-        source = repository / relative
+        # The list comes from the repository's own manifest and the copy happens on the host, before the sandbox:
+        # a path (or a symlink) leading outside the repository would hand the agent a file the sandbox hides.
+        source = (repository / relative).resolve()
+        if Path(relative).is_absolute() or (source != root and root not in source.parents):
+            raise WorktreeError(f"worktree_inherit path leads outside the repository, refusing to copy it: {relative}")
         if not source.is_file():
             continue
         destination = worktree / relative
@@ -106,7 +113,9 @@ def copy_inherited_files(repository: Path, worktree: Path, files: list[str]) -> 
     return copied
 
 
-def run_worktree_setup(worktree: Path, commands: list[list[str]], timeout_seconds: int = 900) -> None:
+def run_worktree_setup(
+    worktree: Path, commands: list[list[str]], timeout_seconds: int = 900, sandbox: Sandbox | None = None,
+) -> None:
     """
     Runs the repository manifest's ``worktree_setup`` commands in a fresh worktree, in order, before the agent starts.
 
@@ -114,10 +123,16 @@ def run_worktree_setup(worktree: Path, commands: list[list[str]], timeout_second
     that with a symlink into the live checkout lets tests run but breaks builds that refuse files outside the
     workspace, and a later install can empty the live checkout's copy. A setup command that fails stops the run
     here, with its output, instead of surfacing later as an unrelated verification failure.
+
+    The commands come from the repository's own manifest (an `npm ci` runs the packages' install scripts), so they
+    run inside the run's sandbox, like the agent.
     """
     for command in commands:
+        argv, env = sandbox.wrap(command, worktree) if sandbox is not None else (command, None)
         try:
-            completed = subprocess.run(command, cwd=worktree, capture_output=True, text=True, timeout=timeout_seconds)
+            completed = subprocess.run(
+                argv, cwd=worktree, capture_output=True, text=True, timeout=timeout_seconds, env=env,
+            )
         except FileNotFoundError as exc:
             raise WorktreeError(f"worktree setup command not found: {command[0]}") from exc
         except subprocess.TimeoutExpired as exc:
