@@ -273,26 +273,47 @@ def work_type_source(work_type: str | None) -> str:
 def extension_blockers(
     registry_path: Path, registry: Registry, repository_id: str, declared: list[object] | None, work_type: str | None,
     available: list[Installed] | None = None, import_module: Callable[[str], Any] | None = None,
+    context_kinds: Iterable[str] = (),
 ) -> list[str]:
     """Everything that stops a run of `work_type` in `repository_id` on extension grounds, after loading every
     enabled extension into `registry` (idempotent). Empty when the run may go ahead.
 
-    - each extension the repository declares needs is installed once, enabled for this repository (gate 3) at the
-      approved code (gate 2), the required version, and loaded (gate 4);
-    - an extension's work type must exist, and its extension must be one the repository declares: a task cannot
-      pull in an extension its repository did not ask for.
+    An extension is needed by a run that uses it: the task's work type is the extension's, or one of its context
+    entries (`context_kinds`) is the extension's provider. For each one used:
+
+    - the repository must declare it (esc-execution.yaml `extensions:`): a task cannot pull in an extension its
+      repository did not ask for;
+    - it is installed once, the declared version, enabled for this repository (gate 3) at the approved code (gate 2),
+      and loaded (gate 4); the work type it names exists.
+
+    A declared extension a run does not use is not checked, so declaring one never stops a repository's other work
+    on a machine that does not have it.
     """
     available = installed() if available is None else available
     report = load_enabled(registry_path, registry, available, import_module)
     blockers = []
-    requirements = []
+    requirements: dict[str, Requirement] = {}
     for entry in declared or []:
         try:
-            requirements.append(parse_requirement(entry))
+            requirement = parse_requirement(entry)
         except ValueError as exc:
             blockers.append(f"esc-execution.yaml extensions: {exc}")
-    for requirement in requirements:
-        name = requirement.name
+            continue
+        requirements[requirement.name] = requirement
+    used: dict[str, str] = {}  # extension -> what uses it
+    if work_type_source(work_type) != CORE:
+        used[work_type_source(work_type)] = f"work type `{work_type}`"
+    for kind in context_kinds:
+        if isinstance(kind, str) and ":" in kind:
+            used.setdefault(kind.split(":", 1)[0], f"context kind `{kind}`")
+    for name, user in used.items():
+        requirement = requirements.get(name)
+        if requirement is None:
+            blockers.append(
+                f"{user} belongs to the extension `{name}`, which this repository does not declare "
+                f"(esc-execution.yaml extensions:)"
+            )
+            continue
         try:
             item = _only(name, available)
         except ExtensionError as exc:
@@ -310,15 +331,8 @@ def extension_blockers(
             blockers.append(report.problems[name])
         elif name not in registry.extensions:
             blockers.append(f"`{name}` is enabled but was not loaded")
-    source = work_type_source(work_type)
-    if source != CORE:
-        if source not in {requirement.name for requirement in requirements}:
-            blockers.append(
-                f"work type `{work_type}` belongs to the extension `{source}`, which this repository does not declare "
-                f"(esc-execution.yaml extensions:)"
-            )
-        elif source in registry.extensions and work_type not in registry.work_types:
-            blockers.append(f"the extension `{source}` has no work type `{work_type}`")
+        elif work_type_source(work_type) == name and work_type not in registry.work_types:
+            blockers.append(f"the extension `{name}` has no work type `{work_type}`")
     return blockers
 
 

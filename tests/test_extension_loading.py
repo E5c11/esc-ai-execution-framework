@@ -292,11 +292,11 @@ class RequirementTests(unittest.TestCase):
 
 
 class RepositoryDeclarationTests(_Installed):
-    def blockers(self, declared, work_type=None, registry=None):
+    def blockers(self, declared, work_type="acme:audit", registry=None, context_kinds=()):
         from esc_exec.extension_loading import extension_blockers
 
         return extension_blockers(self.registry_path, registry or trial_registry(), "content", declared, work_type,
-                                  self.available())
+                                  self.available(), context_kinds=context_kinds)
 
     def enable(self, name, repositories=("content",)):
         item = self.one(name)
@@ -314,6 +314,18 @@ class RepositoryDeclarationTests(_Installed):
         self.enable("acme", ["content"])
         self.assertEqual(self.blockers(["acme"]), [])
         self.assertIn("installed is", self.blockers(["acme>=1.1"])[0])
+
+    def test_a_declared_extension_a_run_does_not_use_is_not_checked(self) -> None:
+        self.assertEqual(self.blockers(["acme"], "feature"), [])  # not even installed here
+        self.install("acme")
+        self.assertEqual(self.blockers(["acme"], "feature"), [])  # installed, not enabled
+
+    def test_an_extension_context_kind_uses_the_extension(self) -> None:
+        self.install("acme")
+        self.assertIn("context kind `acme:rules`", self.blockers([], "feature", context_kinds=["acme:rules"])[0])
+        self.assertIn("not enabled", self.blockers(["acme"], "feature", context_kinds=["acme:rules"])[0])
+        self.enable("acme")
+        self.assertEqual(self.blockers(["acme"], "feature", context_kinds=["command", "acme:rules"]), [])
 
     def test_a_declared_extension_that_fails_to_load_blocks(self) -> None:
         self.install("acme", BREAKS_CONTRACT)
