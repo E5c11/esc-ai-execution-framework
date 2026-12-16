@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+from esc_exec.extensions import CORE, REGISTRY, Stage, StageInteraction, StageKind  # noqa: F401  (re-exported)
 
 # plan/active (BLA-48, esc-ai-orchestrator): the per-work-type procedure contract.
 # See esc-ai-orchestrator's VISION.md ("the procedure contract") for the thesis this
@@ -32,50 +31,25 @@ from typing import Literal
 # Reconciling WORK_TYPES itself against this vocabulary is BLA-42's job when it wires
 # the CLI, not this module's.
 
-StageKind = Literal["gate", "question", "action"]
-StageInteraction = Literal["fixed", "variable"]
-
-
-@dataclass(frozen=True)
-class Stage:
-    """
-    One step of a work type's procedure.
-
-    mandatory is always True in v1 -- there is no lever yet for an optional stage,
-    deliberately (see BLA-48's non-goals). The field exists so callers can rely on
-    `stage.mandatory` rather than assuming presence-in-a-procedure implies it.
-
-    interaction is "fixed" (never affected by role/autonomy_preference -- always
-    runs the same way for everyone) or "variable" (role controls whether the human
-    is asked or the system auto-resolves; the stage itself still always runs).
-
-    maps_to documents the existing esc_exec primitive (or orchestrator function,
-    prefixed accordingly) this stage is built on, or "new" if no primitive exists
-    yet. It is a plain string, not an import -- binding a stage to a real callable
-    is the calling CLI's job (BLA-42), not this contract's.
-    """
-
-    name: str
-    kind: StageKind
-    interaction: StageInteraction
-    maps_to: str
-    mandatory: bool = True
+# The core's stages and work types, registered in esc_exec.extensions' registry through the same API an extension
+# uses (esc-ai-orchestrator plan/active/extension-api.md). `Stage` is defined there and re-exported here.
+_core = REGISTRY.api(CORE)
 
 
 # Stage vocabulary shared across procedures. Each work type's procedure below
 # reuses these exact instances rather than redeclaring equivalent ones, so a change
 # to a stage's interaction mode or mapping is made once, not per work type.
 
-ROUTE = Stage(
-    name="route", kind="action", interaction="fixed",
+ROUTE = _core.stage(
+    "route", "action", interaction="fixed",
     maps_to="esc_exec.planning.route_objective",
 )
-SCOPE_DECLARE = Stage(
-    name="scope_declare", kind="question", interaction="fixed",
+SCOPE_DECLARE = _core.stage(
+    "scope_declare", "question", interaction="fixed",
     maps_to="esc_exec.planning.planning_questions (components/depends_on fields)",
 )
-ARCHITECTURE_GATE = Stage(
-    name="architecture_gate", kind="gate", interaction="variable",
+ARCHITECTURE_GATE = _core.stage(
+    "architecture_gate", "gate", interaction="variable",
     maps_to=(
         "esc_exec.claude_code_adapter.suggest_architecture_coverage_gap; a gap "
         "resolves against the already-established framework profile first. "
@@ -84,20 +58,20 @@ ARCHITECTURE_GATE = Stage(
         "by BLA-50's rating model, not by this stage's interaction mode alone."
     ),
 )
-OBJECTIVE_GATE = Stage(
-    name="objective_gate", kind="question", interaction="variable",
+OBJECTIVE_GATE = _core.stage(
+    "objective_gate", "question", interaction="variable",
     maps_to="esc_exec.planning.planning_questions (scope_boundary/completion_conditions/rollout_needs fields)",
 )
-ROOT_CAUSE = Stage(
-    name="root_cause", kind="gate", interaction="fixed",
+ROOT_CAUSE = _core.stage(
+    "root_cause", "gate", interaction="fixed",
     maps_to=(
         "esc_exec.root_cause.validate_root_cause, enforced by esc_exec.planning (a fix cannot be planned without "
         "one) and esc_exec.contracts (a fix task is not executable without one); checks the cause was captured "
         "and is well-formed, not that it is true -- verify decides that; never auto-skippable"
     ),
 )
-BASELINE_CAPTURE = Stage(
-    name="baseline_capture", kind="gate", interaction="fixed",
+BASELINE_CAPTURE = _core.stage(
+    "baseline_capture", "gate", interaction="fixed",
     maps_to=(
         "esc_exec.baseline (plan_blockers, baseline_blockers) over "
         "esc_exec.verification_execution.execute_verification_plan run against the untouched code before dispatch; "
@@ -105,27 +79,27 @@ BASELINE_CAPTURE = Stage(
         "otherwise pass vacuously"
     ),
 )
-PLAN_PRODUCE = Stage(
-    name="plan_produce", kind="action", interaction="fixed",
+PLAN_PRODUCE = _core.stage(
+    "plan_produce", "action", interaction="fixed",
     maps_to="esc_exec.planning.generate_single_repository_workflow / generate_multi_repository_workflow",
 )
-IMPLEMENT = Stage(
-    name="implement", kind="action", interaction="fixed",
+IMPLEMENT = _core.stage(
+    "implement", "action", interaction="fixed",
     maps_to="esc_orchestrator.escape_ai_cli.execute_task (Store/Scheduler/adapter dispatch; not in esc_exec)",
 )
-VERIFY = Stage(
-    name="verify", kind="gate", interaction="fixed",
+VERIFY = _core.stage(
+    "verify", "gate", interaction="fixed",
     maps_to="esc_exec.verification_execution.execute_verification_plan; real subprocess results decide pass/fail, never the agent's own claim",
 )
-GROUNDING_CHECK = Stage(
-    name="grounding_check", kind="gate", interaction="fixed",
+GROUNDING_CHECK = _core.stage(
+    "grounding_check", "gate", interaction="fixed",
     maps_to=(
         "esc_exec.grounding (non_documentation_changes, grounding_blockers): only documentation may change, and every "
         "file the changed documentation points at must exist; proves references resolve, not that the prose is accurate"
     ),
 )
-REPORT = Stage(
-    name="report", kind="action", interaction="variable",
+REPORT = _core.stage(
+    "report", "action", interaction="variable",
     maps_to="esc_orchestrator.escape_ai_cli.render_execution_result and friends; interaction here means explanation depth, never correctness",
 )
 
@@ -142,26 +116,27 @@ _FULL_CHANGE_PROCEDURE: tuple[Stage, ...] = (
     ROUTE, SCOPE_DECLARE, ARCHITECTURE_GATE, OBJECTIVE_GATE, PLAN_PRODUCE, IMPLEMENT, VERIFY, REPORT,
 )
 
-PROCEDURES: dict[str, tuple[Stage, ...]] = {
-    "investigate": _READ_ONLY_PROCEDURE,
-    "plan": _READ_ONLY_PROCEDURE,
-    "fix": (
-        ROUTE, SCOPE_DECLARE, ARCHITECTURE_GATE, ROOT_CAUSE, OBJECTIVE_GATE,
-        PLAN_PRODUCE, IMPLEMENT, VERIFY, REPORT,
-    ),
-    "refactor": (
-        ROUTE, SCOPE_DECLARE, ARCHITECTURE_GATE, BASELINE_CAPTURE, OBJECTIVE_GATE,
-        PLAN_PRODUCE, IMPLEMENT, VERIFY, REPORT,
-    ),
-    "feature": _FULL_CHANGE_PROCEDURE,
-    "job": _FULL_CHANGE_PROCEDURE,
-    "document": (ROUTE, SCOPE_DECLARE, IMPLEMENT, GROUNDING_CHECK, VERIFY, REPORT),
-}
+_core.work_type("investigate", _READ_ONLY_PROCEDURE, read_only=True)
+_core.work_type("plan", _READ_ONLY_PROCEDURE, read_only=True)
+_core.work_type("fix", (
+    ROUTE, SCOPE_DECLARE, ARCHITECTURE_GATE, ROOT_CAUSE, OBJECTIVE_GATE,
+    PLAN_PRODUCE, IMPLEMENT, VERIFY, REPORT,
+))
+_core.work_type("refactor", (
+    ROUTE, SCOPE_DECLARE, ARCHITECTURE_GATE, BASELINE_CAPTURE, OBJECTIVE_GATE,
+    PLAN_PRODUCE, IMPLEMENT, VERIFY, REPORT,
+))
+_core.work_type("feature", _FULL_CHANGE_PROCEDURE)
+_core.work_type("job", _FULL_CHANGE_PROCEDURE)
+_core.work_type("document", (ROUTE, SCOPE_DECLARE, IMPLEMENT, GROUNDING_CHECK, VERIFY, REPORT))
+
+# The core's procedures, derived from the registry. A plain dict, fixed once the core has registered: the intent
+# verbs (esc-ai-orchestrator) cover exactly these. An extension's work types are in the registry, not here.
+PROCEDURES: dict[str, tuple[Stage, ...]] = REGISTRY.procedures(CORE)
 
 PROCEDURE_WORK_TYPES = tuple(PROCEDURES.keys())
 
 
 def procedure_for(work_type: str) -> tuple[Stage, ...]:
-    if work_type not in PROCEDURES:
-        raise ValueError(f"work_type must be one of: {', '.join(PROCEDURE_WORK_TYPES)}")
-    return PROCEDURES[work_type]
+    """The stages of any registered work type: the core's or an extension's (`acme:audit`)."""
+    return REGISTRY.procedure_for(work_type)

@@ -17,6 +17,18 @@ from esc_exec.bridge_relay import RelayError, ask_phone_to_trust, start_pairing,
 from esc_exec.checkpoints import create_checkpoint, inspect_checkpoint, update_checkpoint
 from esc_exec.contracts import CONTRACT_FORMATS, validate_contract, validate_contract_set
 from esc_exec.dependencies import analyze_impact, generate_dependency_graph, validate_dependency_graph
+from esc_exec.extension_loading import (
+    ExtensionError,
+    code_fingerprint,
+    disable,
+    enable,
+    find,
+    installed,
+    load_one,
+    status,
+    trial_registry,
+)
+from esc_exec.extensions import API_VERSION
 from esc_exec.indexing import generate_indexes, match_components, validate_indexes
 from esc_exec.json_io import load_json, write_json
 from esc_exec.lint_config import TEMPLATES as LINT_TEMPLATES
@@ -86,6 +98,26 @@ def build_parser() -> argparse.ArgumentParser:
     trust.add_argument(
         "--phone", action="store_true",
         help="Ask the paired phone instead (see `bridge pair`): waits for a passkey-signed answer",
+    )
+
+    extensions = subcommands.add_parser(
+        "extensions", help="List installed extensions; enable or disable one for named repositories",
+        description="Installing an extension does not enable it. Enabling shows the exact code, asks you to approve "
+                    "it for named repositories, and pins it: if its code or version changes it stops loading until "
+                    "you enable it again. Approving needs an interactive terminal.",
+    )
+    extension_commands = extensions.add_subparsers(dest="extensions_command")
+    extension_commands.add_parser("list", help="Every installed extension and whether it is enabled (the default)")
+    extensions_enable = extension_commands.add_parser("enable", help="Review and approve an extension's code")
+    extensions_enable.add_argument("name", help="The extension's name (its entry point in esc_ai.extensions)")
+    extensions_enable.add_argument(
+        "--repository", action="append", default=[], required=True,
+        help="A registered repository id it may serve; repeat for several",
+    )
+    extensions_disable = extension_commands.add_parser("disable", help="Withdraw an approval")
+    extensions_disable.add_argument("name")
+    extensions_disable.add_argument(
+        "--repository", action="append", default=[], help="Only for this repository; repeat for several",
     )
 
     bridge = subcommands.add_parser("bridge", help="Approve from your phone through esc-ai-bridge")
@@ -399,6 +431,58 @@ def _trust_command(args, registry: Path, ask=input, interactive=None) -> int:
     return 0
 
 
+def _extensions_command(args, registry: Path, ask=input, interactive=None, available=None) -> int:
+    interactive = sys.stdin.isatty() if interactive is None else interactive
+    available = installed() if available is None else available
+    command = args.extensions_command or "list"
+    if command == "list":
+        print(f"Extensions: API {API_VERSION}; approvals in {registry.parent / 'extensions.json'}")
+        if not available:
+            print("  none installed")
+        for item in available:
+            state, detail = status(registry, item)
+            print(f"  {item.name:<24} {state.upper():<12} {item.package} {item.version}  {detail}")
+        return 0
+    if command == "disable":
+        outcome = disable(registry, args.name, args.repository)
+        print({"disabled": "DISABLED  ", "narrowed": "NARROWED  ", "not enabled": "NO ACTION  not enabled:"}[outcome],
+              args.name)
+        return 0
+    repositories = read_registry(registry).get("repositories", {}) or {}
+    unknown = [repository_id for repository_id in args.repository if repository_id not in repositories]
+    if unknown:
+        print(f"NOT ENABLED: not registered repositories: {', '.join(unknown)}")
+        return 2
+    try:
+        item = find(args.name, available)
+        seen = code_fingerprint(item)
+    except ExtensionError as exc:
+        print(f"NOT ENABLED: {exc}")
+        return 2
+    state, detail = status(registry, item)
+    print(f"Extension  {item.name}  ({state}: {detail})")
+    print(f"  package      {item.package} {item.version}")
+    print(f"  entry point  {item.value}")
+    print(f"  code         {seen.files} file(s) under {seen.location}")
+    print(f"  fingerprint  {seen.fingerprint[:16]}")
+    print(f"  for          {', '.join(args.repository)}")
+    print("Enabling runs this package's Python inside escape-ai, with escape-ai's rights, for these repositories.")
+    if not interactive:
+        print("NOT ENABLED: enabling needs an interactive terminal (a script or an agent cannot enable an extension)")
+        return 3
+    if ask("Type the extension's name to enable it: ").strip() != item.name:
+        print("NOT ENABLED")
+        return 3
+    try:
+        load_one(trial_registry(), item)  # gate 4 before anything is recorded
+        enable(registry, item, seen, args.repository)
+    except ExtensionError as exc:
+        print(f"NOT ENABLED: {exc}")
+        return 3
+    print(f"ENABLED    {item.name} for {', '.join(args.repository)}")
+    return 0
+
+
 def _human_size(size: int) -> str:
     value = float(size)
     for unit in ("B", "KB", "MB", "GB"):
@@ -510,6 +594,8 @@ def main(argv: list[str] | None = None) -> int:
         return _sandbox_command(args, registry)
     if args.command == "trust":
         return _trust_command(args, registry)
+    if args.command == "extensions":
+        return _extensions_command(args, registry)
     if args.command == "bridge":
         return _bridge_command(args, registry)
     if args.command == "route":

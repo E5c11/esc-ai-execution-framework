@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -167,6 +168,11 @@ ENUMS: dict[str, dict[str, set[str]]] = {
 }
 
 
+# Fields whose values an extension may add to (esc_exec.extensions), by its prefixed name.
+EXTENSIBLE_ENUMS = {"task.work_type", "initiative.work_type"}
+EXTENSION_WORK_TYPE = re.compile(r"^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$")
+
+
 def _read_contract(kind: str, path: Path) -> list[dict[str, Any]]:
     format_name = CONTRACT_FORMATS[kind]
     if format_name == "yaml":
@@ -224,6 +230,8 @@ def validate_contract(kind: str, path: Path) -> ValidationResult:
                     messages.append(prefix + f"{location} is required")
         for dotted, allowed in ENUMS.get(kind, {}).items():
             value = _value_at(document, dotted)
+            if dotted in EXTENSIBLE_ENUMS and isinstance(value, str) and EXTENSION_WORK_TYPE.match(value):
+                continue  # an extension's work type (`acme:audit`): whether it exists is the dispatch's check
             if value is not None and value not in allowed:
                 messages.append(prefix + f"{dotted} must be one of: {', '.join(sorted(allowed))}")
         if kind == "event":

@@ -32,6 +32,8 @@ from esc_exec.sandbox import run_sandbox
 from esc_exec.trust import require_trust
 from esc_exec.procedure_prompt import procedure_prompt_lines
 from esc_exec.execution_settings import task_timeout_seconds
+from esc_exec.context_entries import prompt_lines as context_prompt_lines
+from esc_exec.context_providers import provide_for_run
 from esc_exec.task_context import build_task_context
 from esc_exec.worktree import (
     copy_inherited_files,
@@ -97,6 +99,8 @@ class ClaudeCodeAdapter:
         if workspace["kind"] == "worktree":
             run_worktree_setup(execution_root, repository_manifest.get("worktree_setup") or [], sandbox=sandbox)
         context = build_task_context(repository, task_path, run_dir / "task-context.json", registry_path=self.registry_path)
+        # The task's `context:` entries (esc_exec.context_entries), provided before dispatch and put in the prompt.
+        task_context = provide_for_run(task_doc, repository, run_dir, sandbox=sandbox)
         events: list[dict[str, Any]] = []
         messages: list[dict[str, Any]] = []
         self._event(events, run_id, "run.started", "orchestrator", {"task_id": task["id"]})
@@ -112,7 +116,7 @@ class ClaudeCodeAdapter:
         claude_session_id = session_id
         try:
             messages = self.client.run(
-                execution_root, self._prompt(context, tool_grant, repository), tool_grant,
+                execution_root, self._prompt(context, tool_grant, repository, task_context), tool_grant,
                 adapter.get("configuration", {}).get("model"), resume_session_id=session_id,
                 timeout=task_timeout_seconds(task_doc), sandbox=sandbox,
             )
@@ -254,7 +258,7 @@ class ClaudeCodeAdapter:
             "You may access the network." if network else "Do not access the network.",
         ))
 
-    def _prompt(self, context: dict[str, Any], tool_grant: list[str], repository: Path) -> str:
+    def _prompt(self, context: dict[str, Any], tool_grant: list[str], repository: Path, task_context: list = ()) -> str:
         components = context["routing"]["components"]
         lines = [f"Objective: {context['task']['objective']}"]
         roadmap_line = roadmap_prompt_line(repository)
@@ -272,6 +276,7 @@ class ClaudeCodeAdapter:
             lines += architecture_prompt_lines(component)
         if context["scope"]["paths"]:
             lines.append(f"Task paths: {', '.join(context['scope']['paths'])}.")
+        lines += context_prompt_lines(task_context)
         return "\n".join(lines + ["Return a concise evidence-based result."])
 
     @staticmethod

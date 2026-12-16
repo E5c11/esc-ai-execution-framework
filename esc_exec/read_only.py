@@ -16,6 +16,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from esc_exec.extensions import REGISTRY
+
 READ_ONLY_WORK_TYPES = frozenset({"plan", "investigation"})
 
 # escape-ai's own bookkeeping directories; changes here are the tool working, not the agent editing.
@@ -25,7 +27,12 @@ _FORCED_DENY = ("edit", "execute", "network", "external_paths")
 
 
 def is_read_only(work_type: str | None) -> bool:
-    return work_type in READ_ONLY_WORK_TYPES
+    """The core's read-only work types, and an extension's work type registered as read-only
+    (esc_exec.extensions; it is in the registry once its extension is loaded)."""
+    if work_type in READ_ONLY_WORK_TYPES:
+        return True
+    registered = REGISTRY.work_types.get(work_type) if isinstance(work_type, str) and ":" in work_type else None
+    return registered is not None and registered.read_only
 
 
 def effective_policy(policy_document: dict[str, Any], work_type: str | None) -> dict[str, Any]:

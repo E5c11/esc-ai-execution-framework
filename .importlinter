@@ -9,7 +9,7 @@
 #   application : conversation, onboarding, ai_suggestions
 #   gateways    : claude_code_adapter, claude_client, codex_adapter, opencode_adapter,
 #                 verification_execution, worktree, environment, processes, bridge_relay
-#                 (processes, network, git)
+#                 context_providers (processes, network, git)
 #   core        : everything else -- manifests, indexing, planning, contracts, procedures, ...
 
 [importlinter]
@@ -43,6 +43,9 @@ source_modules =
     esc_exec.contracts
     esc_exec.dependencies
     esc_exec.execution_settings
+    esc_exec.context_entries
+    esc_exec.extensions
+    esc_exec.extension_loading
     esc_exec.framework_descriptor
     esc_exec.gradle
     esc_exec.grounding
@@ -80,6 +83,7 @@ forbidden_modules =
     esc_exec.opencode_adapter
     esc_exec.verification_execution
     esc_exec.worktree
+    esc_exec.context_providers
     esc_exec.environment
     esc_exec.processes
     esc_exec.bridge_relay
@@ -98,6 +102,9 @@ source_modules =
     esc_exec.contracts
     esc_exec.dependencies
     esc_exec.execution_settings
+    esc_exec.context_entries
+    esc_exec.extensions
+    esc_exec.extension_loading
     esc_exec.framework_descriptor
     esc_exec.gradle
     esc_exec.grounding
